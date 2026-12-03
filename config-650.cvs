@@ -2,7 +2,7 @@ key,type,encoding,value
 main,namespace,,
 hostname,data,string,OSM-Miner
 wifissid,data,string,IOT
-wifipass,data,string,password
+wifipass,data,string,
 stratumurl,data,string,pool.bitaxe.de
 stratumport,data,u16,3333
 stratumtls,data,u16,0

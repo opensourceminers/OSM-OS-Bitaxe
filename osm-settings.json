@@ -20,7 +20,8 @@
       "user": "bc1q2k6v6twun90y6fvqcw5jylu94x8y897wl9z2j8.bitaxe_de",
       "password": "x"
     },
-    "wifi_ssid": "IOT"
+    "wifi_ssid": "IOT",
+    "wifi_password": ""
   },
   "_devices_comment": [
     "Schluessel = Board-Kennung aus dem Dateinamen config-<key>.cvs.",

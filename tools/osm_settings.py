@@ -42,6 +42,7 @@ def wanted_keys(cfg, board):
     out = {
         "hostname": g["hostname"],
         "wifissid": g["wifi_ssid"],
+        "wifipass": g["wifi_password"],
         "stratumurl": g["pool"]["url"],
         "stratumport": g["pool"]["port"],
         "stratumuser": g["pool"]["user"],
@@ -109,21 +110,31 @@ def patch_cvs(path, keys, apply_changes):
     return drift
 
 
-def patch_kconfig(path, cfg, apply_changes):
+def kconfig_targets(cfg):
+    """Kconfig-Defaults je Datei: Pool in main/, WLAN in components/connect/."""
+    g = cfg["general"]
+    return {
+        ROOT / "main" / "Kconfig.projbuild": {
+            "STRATUM_URL": f'"{g["pool"]["url"]}"',
+            "STRATUM_PORT": str(g["pool"]["port"]),
+            "STRATUM_USER": f'"{g["pool"]["user"]}"',
+            "FALLBACK_STRATUM_URL": f'"{g["backup_pool"]["url"]}"',
+            "FALLBACK_STRATUM_PORT": str(g["backup_pool"]["port"]),
+            "FALLBACK_STRATUM_USER": f'"{g["backup_pool"]["user"]}"',
+        },
+        ROOT / "components" / "connect" / "Kconfig.projbuild": {
+            "ESP_WIFI_SSID": f'"{g["wifi_ssid"]}"',
+            "ESP_WIFI_PASSWORD": f'"{g["wifi_password"]}"',
+        },
+    }
+
+
+def patch_kconfig(path, targets, apply_changes):
     """Haelt die Kconfig-Defaults mit den Werks-Seeds im Gleichklang.
 
     Sie greifen bei selbst gebauten Images ohne NVS-Seed - laufen sie
     auseinander, hat ein Geraet je nach Flash-Weg andere Einstellungen.
     """
-    g = cfg["general"]
-    targets = {
-        "STRATUM_URL": f'"{g["pool"]["url"]}"',
-        "STRATUM_PORT": str(g["pool"]["port"]),
-        "STRATUM_USER": f'"{g["pool"]["user"]}"',
-        "FALLBACK_STRATUM_URL": f'"{g["backup_pool"]["url"]}"',
-        "FALLBACK_STRATUM_PORT": str(g["backup_pool"]["port"]),
-        "FALLBACK_STRATUM_USER": f'"{g["backup_pool"]["user"]}"',
-    }
     text = path.read_text(encoding="utf-8")
     drift = []
 
@@ -165,13 +176,13 @@ def main():
             for d in drift:
                 print(f"    {d}")
 
-    kconfig = ROOT / "main" / "Kconfig.projbuild"
-    drift = patch_kconfig(kconfig, cfg, args.apply)
-    if drift:
-        total += len(drift)
-        print(f"{kconfig.relative_to(ROOT).as_posix()}:")
-        for d in drift:
-            print(f"    {d}")
+    for kconfig, targets in kconfig_targets(cfg).items():
+        drift = patch_kconfig(kconfig, targets, args.apply)
+        if drift:
+            total += len(drift)
+            print(f"{kconfig.relative_to(ROOT).as_posix()}:")
+            for d in drift:
+                print(f"    {d}")
 
     if not total:
         print("OSM-Einstellungen: alles wie in osm-settings.json.")

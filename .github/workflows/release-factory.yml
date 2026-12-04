@@ -28,6 +28,15 @@ jobs:
           submodules: 'recursive'
       - name: Check OSM settings
         run: python3 tools/osm_settings.py --check
+      - name: WLAN-Passwort aus Repo-Secret einsetzen
+        env:
+          OSM_WIFI_PASSWORD: ${{ secrets.OSM_WIFI_PASSWORD }}
+        # Version vorher festhalten: Nach dem Einsetzen ist der Arbeitsstand geaendert, und ESP-IDF
+        # wuerde sonst "-dirty" an die Firmware-Version haengen (git describe --dirty).
+        run: |
+          git describe --always --tags > version.txt
+          cat version.txt
+          python3 tools/osm_settings.py --apply --secrets
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:

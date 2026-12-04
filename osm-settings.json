@@ -21,7 +21,13 @@
       "password": "x"
     },
     "wifi_ssid": "IOT",
-    "wifi_password": ""
+    "_wifi_password_comment": [
+      "Das WLAN-Passwort steht nicht im Quellcode. Im Repo bleibt wifi_password leer.",
+      "Die Release-Workflows setzen es beim Bauen aus dem Repo-Secret OSM_WIFI_PASSWORD ein",
+      "('tools/osm_settings.py --apply --secrets'). Fehlt das Secret, bricht der Build ab."
+    ],
+    "wifi_password": "",
+    "wifi_password_secret": "OSM_WIFI_PASSWORD"
   },
   "_devices_comment": [
     "Schluessel = Board-Kennung aus dem Dateinamen config-<key>.cvs.",

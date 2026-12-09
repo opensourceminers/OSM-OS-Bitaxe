@@ -8,6 +8,7 @@
 #include "nvs_config.h"
 #include "thermal.h"
 #include "PID.h"
+#include "osm_tuner.h"
 
 #define EPSILON 0.0001f
 #define POLL_TIME_MS 100
@@ -94,6 +95,8 @@ void FAN_CONTROLLER_task(void * pvParameters)
                     } else {
                         raw_temp = power_management->chip_temp_avg;
                     }
+                    // OSM: also keep the regulator cool on boards with measured steps
+                    raw_temp = OSM_TUNER_fan_input(GLOBAL_STATE, raw_temp);
                     
                     // Simple EMA filter to reduce jitter from sensor noise
                     // alpha = 0.2 means 20% new value, 80% old value

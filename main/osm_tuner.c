@@ -3,21 +3,25 @@
 //
 // Guards (always on for supported boards):
 // - temperature: chip 10 s above 72 C (3 C below the 75 C overheat stop of
-//   power_management_task.c) -> one step down, saved. The overheat stop halts mining
-//   and saves -100 MHz / -100 mV; at e.g. 1100 mV the BM1370 delivers many errors.
+//   power_management_task.c) or regulator above 100 C (105 C stop) -> one step down,
+//   saved. The overheat stop halts mining and saves -100 MHz / -100 mV; at e.g.
+//   1100 mV the BM1370 delivers many errors.
 // - current: core current 6 s above the TPS546 fault limit - 2 A -> one step down,
 //   saved. At the fault limit the TPS546 shuts down without retry.
 // - regulator off: Vcore 4 s below 0.1 V while mining -> one step down, saved,
 //   restart (clears the TPS546 latch).
 //
+// Fan: on supported boards the fan PID also holds the regulator at the fan target + 20 C
+// (a large cooler keeps the chip cold while the regulator overheats at minimum fan).
+//
 // Auto-optimizer (setting "autoopt", off by default): after 20 min with headroom
-// (chip <= 65 C, current, regulator temperature, input voltage, power) it tries the
-// next measured step for 13 min and keeps it only if the effective hashrate rose and
-// the limits kept their distance. Effective hashrate = hashrate counter x (1 - error
-// rate): the counter includes the chip's wrong results (up to 18 % at 1150 mV on a
-// Gamma, verified by counting nonces). A probe that misses only because of errors gets
-// one retry with 25 mV more. Failed steps are left alone for 6/12/24/48 h; the guards
-// step down along the same steps.
+// (chip <= 65 C, regulator <= 85 C, current, input voltage, power) it tries the next
+// measured step for 13 min and keeps it only if the effective hashrate rose and the
+// limits kept their distance (chip <= 67 C, regulator <= 90 C, ...). Effective
+// hashrate = hashrate counter x (1 - error rate): the counter includes the chip's wrong
+// results (up to 18 % at 1150 mV on a Gamma, verified by counting nonces). A probe that
+// misses only because of errors gets one retry with 25 mV more. Failed steps are left
+// alone for 6/12/24/48 h; the guards step down along the same steps.
 
 #include <math.h>
 #include <stdarg.h>
@@ -44,6 +48,8 @@ static const char * TAG = "osm_tuner";
 // guards
 #define OVERHEAT_C 75.0f                       // THROTTLE_TEMP in power_management_task.c
 #define TEMP_GUARD_MARGIN_C 3.0f               // guard at 72 C
+#define VR_THROTTLE_C 105.0f                   // TPS546_THROTTLE_TEMP in power_management_task.c
+#define VR_GUARD_MARGIN_C 5.0f                 // regulator guard at 100 C
 #define TEMP_GUARD_SAMPLES 5                   // 10 s above the limit
 #define TEMP_GUARD_HOLDOFF_US SEC(120)         // the chip needs a minute or two to cool down
 #define CURRENT_GUARD_MARGIN_A 2.0f            // guard 2 A below the TPS546 fault limit
@@ -53,6 +59,9 @@ static const char * TAG = "osm_tuner";
 #define VR_OFF_MV 100.0f
 #define VR_OFF_START_DELAY_US SEC(30)          // after mining (re)started
 
+// fan
+#define FAN_VR_OFFSET_C 20.0f                  // regulator held at the fan target + 20 C
+
 // auto-optimizer
 #define AO_SETTLE_US SEC(3 * 60)               // ignore the first minutes after a change
 #define AO_STABLE_US SEC(20 * 60)              // time at a setting before trying the next step
@@ -61,6 +70,7 @@ static const char * TAG = "osm_tuner";
 #define AO_UP_CHIP_C 65.0f                     // try a step up only below this chip temperature
 #define AO_KEEP_CHIP_C 67.0f                   // keep a new step only below this
 #define AO_UP_VR_C 85.0f
+#define AO_KEEP_VR_C 90.0f
 #define AO_UP_CURRENT_MARGIN_A 1.5f            // headroom to the current guard to try a step up
 #define AO_KEEP_CURRENT_MARGIN_A 0.5f
 #define AO_UP_VIN_FACTOR 0.97f                 // input voltage x nominal: 4.85 V at 5 V
@@ -79,11 +89,14 @@ typedef struct {
     uint16_t mv;
 } TuneStep;
 
-// Bitaxe Gamma 601, stock cooler, 5 boards measured 09.12.2026
-// (messungen/2026-12-09-bitaxe-gamma): 1150 mV gives up to 18 % errors, 690/1200 is the
-// best basic setting, 750/1250 and 800/1300 need good cooling, 1300 mV brings nothing at 750.
+// Bitaxe Gamma 601, measured 09.12.2026 (messungen/2026-12-09-bitaxe-gamma and
+// ...-copperpro). Stock cooler, 5 boards: 1150 mV gives up to 18 % errors, 690/1200 is the
+// best basic setting, 725/1250 and 750/1250 only with a well seated cooler (chip 61-63 C at
+// full fan). Copper Pro cooler, 4 boards: chip 45-55 C up to 900 MHz, the regulator is the
+// limit: 800/1250 1.57-1.62 TH/s, 850/1300 1.67-1.76 TH/s at 32-33 W with the regulator at
+// 80-82 C (fan 100 %); 850/1350 brings nothing, 900/1350 drives the regulator above 92 C.
 static const TuneStep GAMMA_STEPS[] = {
-    {525, 1150}, {600, 1200}, {625, 1200}, {690, 1200}, {725, 1250}, {750, 1250}, {800, 1300},
+    {525, 1150}, {600, 1200}, {625, 1200}, {690, 1200}, {725, 1250}, {750, 1250}, {800, 1250}, {850, 1300},
 };
 
 typedef struct {
@@ -238,8 +251,10 @@ static bool lower_step(GlobalState * g)
 static void check_temp_guard(GlobalState * g, int64_t now)
 {
     float limit = OVERHEAT_C - TEMP_GUARD_MARGIN_C;
+    float vr_limit = VR_THROTTLE_C - VR_GUARD_MARGIN_C;
     float chip = chip_temp(g);
-    if (chip <= limit) {
+    float vr = g->POWER_MANAGEMENT_MODULE.vr_temp;
+    if (chip <= limit && vr <= vr_limit) {
         temp_samples = 0;
         return;
     }
@@ -254,10 +269,11 @@ static void check_temp_guard(GlobalState * g, int64_t now)
 
     uint16_t mhz = current_mhz(), mv = current_mv();
     if (lower_step(g)) {
-        ESP_LOGW(TAG, "temp guard: chip %.1f C above %.1f C, %u MHz / %u mV -> %u MHz / %u mV (saved)", chip, limit, mhz,
-                 mv, current_mhz(), current_mv());
+        ESP_LOGW(TAG, "temp guard: chip %.1f C (limit %.0f), regulator %.0f C (limit %.0f), %u MHz / %u mV -> %u MHz / %u mV (saved)",
+                 chip, limit, vr, vr_limit, mhz, mv, current_mhz(), current_mv());
     } else {
-        ESP_LOGW(TAG, "temp guard: chip %.1f C above %.1f C, already at the lowest frequency %u MHz", chip, limit, mhz);
+        ESP_LOGW(TAG, "temp guard: chip %.1f C (limit %.0f), regulator %.0f C (limit %.0f), already at the lowest frequency %u MHz",
+                 chip, limit, vr, vr_limit, mhz);
     }
 }
 
@@ -485,7 +501,7 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
         float gain = (float) mhz / (float) ao.prev_mhz - 1.0f;
         float need = ao.baseline * (1.0f + 0.5f * gain);
         bool current_ok = guard_a <= 0.0f || ao.iout_max <= guard_a - AO_KEEP_CURRENT_MARGIN_A;
-        bool temp_ok = ao.temp_max <= AO_KEEP_CHIP_C;
+        bool temp_ok = ao.temp_max <= AO_KEEP_CHIP_C && ao.vr_max <= AO_KEEP_VR_C;
         bool supply_ok = (nominal_v <= 0.0f || ao.vin_min >= nominal_v * AO_KEEP_VIN_FACTOR) &&
                          (max_power <= 0.0f || ao.power_max <= max_power);
         bool limits_ok = current_ok && temp_ok && supply_ok;
@@ -497,8 +513,8 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
             }
             ESP_LOGI(TAG,
                      "auto-optimize: keeping %u MHz / %u mV: %.0f GH/s effective (before %.0f), errors %.2f %%, "
-                     "iout max %.2f A, chip max %.1f C, vin min %.2f V",
-                     mhz, mv, mean, ao.baseline, err, ao.iout_max, ao.temp_max, ao.vin_min);
+                     "iout max %.2f A, chip max %.1f C, vr max %.0f C, vin min %.2f V",
+                     mhz, mv, mean, ao.baseline, err, ao.iout_max, ao.temp_max, ao.vr_max, ao.vin_min);
         } else if (limits_ok && !ao.retried && err > AO_RETRY_ERROR_PCT && mv + AO_RETRY_MV <= max_mv) {
             // missed only because the chip makes too many errors at this voltage
             ESP_LOGI(TAG,
@@ -513,9 +529,10 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
             int hours = ao_fail(ao.probe_idx, now);
             ESP_LOGW(TAG,
                      "auto-optimize: back to %u MHz / %u mV: %.0f GH/s effective (needed %.0f), errors %.2f %%, "
-                     "iout max %.2f A, chip max %.1f C, vin min %.2f V, power max %.1f W - not trying %u MHz for %d h",
-                     ao.prev_mhz, ao.prev_mv, mean, need, err, ao.iout_max, ao.temp_max, ao.vin_min, ao.power_max, mhz,
-                     hours);
+                     "iout max %.2f A, chip max %.1f C, vr max %.0f C, vin min %.2f V, power max %.1f W - not trying %u MHz "
+                     "for %d h",
+                     ao.prev_mhz, ao.prev_mv, mean, need, err, ao.iout_max, ao.temp_max, ao.vr_max, ao.vin_min, ao.power_max,
+                     mhz, hours);
             ao_set(ao.prev_mhz, ao.prev_mv);
         }
         ao.probing = false;
@@ -562,6 +579,23 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
              steps[next].mhz, steps[next].mv, ao.baseline, ao.iout_max, ao.temp_max);
     ao_set(steps[next].mhz, steps[next].mv);
     ao_restart_window(now, true);
+}
+
+// The fan PID follows the chip temperature only. With a large cooler (Copper Pro on a
+// Gamma) the chip stays below the 60 C target, the fan idles at its minimum, and the
+// regulator, cooled by the same air, reached 90 C at 800 MHz (09.12.2026). On supported
+// boards the PID input is the higher of the chip temperature and the regulator
+// temperature minus FAN_VR_OFFSET_C: the regulator is held at the target + 20 C.
+float OSM_TUNER_fan_input(GlobalState * GLOBAL_STATE, float chip_temp)
+{
+    if (!OSM_TUNER_supported(GLOBAL_STATE)) {
+        return chip_temp;
+    }
+    float vr = GLOBAL_STATE->POWER_MANAGEMENT_MODULE.vr_temp;
+    if (vr > 0.0f && vr - FAN_VR_OFFSET_C > chip_temp) {
+        return vr - FAN_VR_OFFSET_C;
+    }
+    return chip_temp;
 }
 
 void OSM_TUNER_tick(GlobalState * GLOBAL_STATE, bool mining_stopped)

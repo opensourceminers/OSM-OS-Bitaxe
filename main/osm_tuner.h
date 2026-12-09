@@ -14,6 +14,10 @@ void OSM_TUNER_tick(GlobalState * GLOBAL_STATE, bool mining_stopped);
 // True if the board has measured steps (guards and auto-optimizer active).
 bool OSM_TUNER_supported(GlobalState * GLOBAL_STATE);
 
+// Fan PID input: the chip temperature, on supported boards at least the regulator
+// temperature minus 20 C (keeps the regulator at the fan target + 20 C).
+float OSM_TUNER_fan_input(GlobalState * GLOBAL_STATE, float chip_temp);
+
 // Copies the auto-optimizer status for the API ("off", "unsupported", "paused",
 // "625/1200: watching (3 of 20 min)", ...).
 void OSM_TUNER_get_status(char * buf, size_t len);

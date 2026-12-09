@@ -20,6 +20,7 @@
 #include "stratum_v2_task.h"
 #include "asic.h"
 #include "osm_tuner.h"
+#include "osm_fan_watch.h"
 
 
 static const char *get_reset_reason_str(esp_reset_reason_t reason)
@@ -61,6 +62,7 @@ static void system_api_add_telemetry(cJSON *root, GlobalState *g) {
     cJSON_AddNumberToObject(root, "fanspeed", g->POWER_MANAGEMENT_MODULE.fan_perc);
     cJSON_AddNumberToObject(root, "fanrpm", g->POWER_MANAGEMENT_MODULE.fan_rpm);
     cJSON_AddNumberToObject(root, "fan2rpm", g->POWER_MANAGEMENT_MODULE.fan2_rpm);
+    cJSON_AddStringToObject(root, "fanStatus", OSM_FAN_WATCH_status_name()); // OSM: ok, no_signal, stopped
 
     // Hashrate / Mining Group
     cJSON_AddFloatToObject(root, "hashRate", g->SYSTEM_MODULE.current_hashrate);
@@ -68,8 +70,14 @@ static void system_api_add_telemetry(cJSON *root, GlobalState *g) {
     cJSON_AddFloatToObject(root, "hashRate_10m", g->SYSTEM_MODULE.hashrate_10m);
     cJSON_AddFloatToObject(root, "hashRate_1h", g->SYSTEM_MODULE.hashrate_1h);
     cJSON_AddFloatToObject(root, "errorPercentage", g->SYSTEM_MODULE.error_percentage);
+    // OSM: hashrate without the chip's errors (hashrate_monitor_task.c)
+    cJSON_AddFloatToObject(root, "hashRateEffective", g->SYSTEM_MODULE.osm_hashrate_effective);
+    cJSON_AddFloatToObject(root, "hashRateEffective_1m", g->SYSTEM_MODULE.osm_hashrate_effective_1m);
+    cJSON_AddFloatToObject(root, "hashRateEffective_10m", g->SYSTEM_MODULE.osm_hashrate_effective_10m);
+    cJSON_AddFloatToObject(root, "hashRateEffective_1h", g->SYSTEM_MODULE.osm_hashrate_effective_1h);
     cJSON_AddNumberToObject(root, "sharesAccepted", g->SYSTEM_MODULE.shares_accepted);
     cJSON_AddNumberToObject(root, "sharesRejected", g->SYSTEM_MODULE.shares_rejected);
+    cJSON_AddNumberToObject(root, "duplicateSharesDropped", g->SYSTEM_MODULE.osm_duplicate_shares); // OSM
     cJSON_AddNumberToObject(root, "sharesPending", g->SYSTEM_MODULE.shares_pending);
     cJSON_AddNumberToObject(root, "bestDiff", g->SYSTEM_MODULE.best_nonce_diff);
     cJSON_AddNumberToObject(root, "bestSessionDiff", g->SYSTEM_MODULE.best_session_nonce_diff);

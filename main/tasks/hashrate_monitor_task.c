@@ -141,6 +141,59 @@ static void update_hashrate_averages(SystemModule * SYSTEM_MODULE)
     poll_count++;
 }
 
+// OSM: effective hashrate = counted hashrate x (1 - error rate). The counter includes the
+// chip's wrong results (up to 18 % on a Gamma at too low a voltage); counting the nonces that
+// reached the pool confirmed this value (factor 0.997, 09.12.2026). The averages follow
+// update_hashrate_averages() exactly, with their own buffers; call before it (same poll_count).
+typedef struct {
+    float m1[HASHRATE_1M_SIZE];
+    float m10_prev;
+    float m10[HASHRATE_10M_SIZE];
+    float h1_prev;
+    float h1[HASHRATE_1H_SIZE];
+} osm_averages_t;
+
+static osm_averages_t osm_effective;
+
+static void osm_init_effective_averages(void)
+{
+    float nan_val = nanf("");
+    for (int i = 0; i < HASHRATE_1M_SIZE; i++) osm_effective.m1[i] = nan_val;
+    for (int i = 0; i < HASHRATE_10M_SIZE; i++) osm_effective.m10[i] = nan_val;
+    for (int i = 0; i < HASHRATE_1H_SIZE; i++) osm_effective.h1[i] = nan_val;
+}
+
+static void osm_update_effective_averages(SystemModule * SYSTEM_MODULE)
+{
+    osm_averages_t * a = &osm_effective;
+    a->m1[poll_count % HASHRATE_1M_SIZE] = SYSTEM_MODULE->osm_hashrate_effective;
+    SYSTEM_MODULE->osm_hashrate_effective_1m = calculate_avg_nan_safe(a->m1, HASHRATE_1M_SIZE);
+
+    int blend_10m = poll_count % HASHRATE_1M_SIZE;
+    if (blend_10m == 0) {
+        a->m10_prev = a->m10[(poll_count / DIV_10M) % HASHRATE_10M_SIZE];
+    }
+    float value_1m = SYSTEM_MODULE->osm_hashrate_effective_1m;
+    if (!isnanf(a->m10_prev)) {
+        float f = (blend_10m + 1.0f) / (float)HASHRATE_1M_SIZE;
+        value_1m = f * value_1m + (1.0f - f) * a->m10_prev;
+    }
+    a->m10[(poll_count / DIV_10M) % HASHRATE_10M_SIZE] = value_1m;
+    SYSTEM_MODULE->osm_hashrate_effective_10m = calculate_avg_nan_safe(a->m10, HASHRATE_10M_SIZE);
+
+    int blend_1h = poll_count % DIV_1H;
+    if (blend_1h == 0) {
+        a->h1_prev = a->h1[(poll_count / DIV_1H) % HASHRATE_1H_SIZE];
+    }
+    float value_10m = SYSTEM_MODULE->osm_hashrate_effective_10m;
+    if (!isnanf(a->h1_prev)) {
+        float f = (blend_1h + 1.0f) / (float)DIV_1H;
+        value_10m = f * value_10m + (1.0f - f) * a->h1_prev;
+    }
+    a->h1[(poll_count / DIV_1H) % HASHRATE_1H_SIZE] = value_10m;
+    SYSTEM_MODULE->osm_hashrate_effective_1h = calculate_avg_nan_safe(a->h1, HASHRATE_1H_SIZE);
+}
+
 void hashrate_monitor_task(void *pvParameters)
 {
     GlobalState * GLOBAL_STATE = (GlobalState *)pvParameters;
@@ -164,6 +217,7 @@ void hashrate_monitor_task(void *pvParameters)
     hashrate_monitor_reset_measurements(GLOBAL_STATE);
 
     init_averages();
+    osm_init_effective_averages();
 
     bool was_asic_initialized = false;
     TickType_t taskWakeTime = xTaskGetTickCount();
@@ -191,9 +245,19 @@ void hashrate_monitor_task(void *pvParameters)
             SYSTEM_MODULE->current_hashrate = current_hashrate;
             SYSTEM_MODULE->error_percentage = current_hashrate > 0 ? error_hashrate / current_hashrate * 100.f : 0;
 
-            if (current_hashrate > 0.0f) update_hashrate_averages(SYSTEM_MODULE);
+            // OSM: effective hashrate (see osm_update_effective_averages)
+            float error_share = SYSTEM_MODULE->error_percentage / 100.0f;
+            if (error_share < 0.0f) error_share = 0.0f;
+            if (error_share > 1.0f) error_share = 1.0f;
+            SYSTEM_MODULE->osm_hashrate_effective = current_hashrate * (1.0f - error_share);
+
+            if (current_hashrate > 0.0f) {
+                osm_update_effective_averages(SYSTEM_MODULE);
+                update_hashrate_averages(SYSTEM_MODULE);
+            }
         } else {
             SYSTEM_MODULE->current_hashrate = 0;
+            SYSTEM_MODULE->osm_hashrate_effective = 0;
         }
 
         SYSTEM_noinit_update(SYSTEM_MODULE);

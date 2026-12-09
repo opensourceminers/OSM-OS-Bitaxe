@@ -9,6 +9,7 @@
 #include "mining.h"
 #include "stratum_api.h"
 #include "stratum_v1_task.h"
+#include "osm_share_filter.h"
 #include "stratum_v2_task.h"
 #include "sv2_protocol.h"
 #include "hashrate_monitor_task.h"
@@ -70,6 +71,19 @@ void ASIC_result_task(void *pvParameters)
 
         if (GLOBAL_STATE->SELF_TEST_MODULE.is_active) {
             self_test_record_nonce(GLOBAL_STATE, nonce_diff);
+            free(active_job->jobid);
+            free(active_job->extranonce2);
+            continue;
+        }
+
+        // OSM: the ASIC can report the same result twice (after frequency changes); the pool
+        // would reject the second share as "Duplicate" (osm_share_filter.c)
+        if (OSM_SHARE_FILTER_is_duplicate(active_job->jobid, active_job->extranonce2, active_job->ntime,
+                                          asic_result->rolled_version, asic_result->nonce)) {
+            if (nonce_diff >= active_job->pool_diff) {
+                GLOBAL_STATE->SYSTEM_MODULE.osm_duplicate_shares++;
+                ESP_LOGW(TAG, "Duplicate share dropped (job %s, nonce %08" PRIX32 ")", active_job->jobid, asic_result->nonce);
+            }
             free(active_job->jobid);
             free(active_job->extranonce2);
             continue;

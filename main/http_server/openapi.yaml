@@ -239,6 +239,7 @@ components:
         - fallbackStratumDecodeCoinbase
         - fanrpm
         - fan2rpm
+        - fanStatus
         - fanspeed
         - temptarget
         - rotation
@@ -254,6 +255,10 @@ components:
         - hashRate_1m
         - hashRate_10m
         - hashRate_1h
+        - hashRateEffective
+        - hashRateEffective_1m
+        - hashRateEffective_10m
+        - hashRateEffective_1h
         - expectedHashrate
         - errorPercentage
         - hostname
@@ -283,6 +288,7 @@ components:
         - runningPartition
         - sharesAccepted
         - sharesRejected
+        - duplicateSharesDropped
         - sharesRejectedReasons
         - smallCoreCount
         - ssid
@@ -392,6 +398,10 @@ components:
         fan2rpm:
           type: number
           description: Current secondary fan speed in RPM
+        fanStatus:
+          type: string
+          enum: [ok, no_signal, stopped]
+          description: OSM - fan watch. no_signal = fan driven but no speed signal, temperatures normal; stopped = fan does not turn and the device got hot, mining stopped until the fan turns again
         fanspeed:
           type: number
           description: Current fan speed percentage
@@ -449,6 +459,18 @@ components:
         errorPercentage:
           type: number
           description: Hash error percentage
+        hashRateEffective:
+          type: number
+          description: OSM - hashrate without the chip's errors (hashRate x (1 - errorPercentage / 100)), in Gh/s
+        hashRateEffective_1m:
+          type: number
+          description: OSM - effective hashrate 1m average
+        hashRateEffective_10m:
+          type: number
+          description: OSM - effective hashrate 10m average
+        hashRateEffective_1h:
+          type: number
+          description: OSM - effective hashrate 1h average
         hostname:
           type: string
           description: Device hostname
@@ -547,6 +569,9 @@ components:
         sharesRejected:
           type: number
           description: Number of rejected shares
+        duplicateSharesDropped:
+          type: number
+          description: OSM - results the ASIC reported twice and the firmware did not send again (the pool would reject them as duplicate)
         totalUptimeSeconds:
           type: number
           description: Total uptime in seconds
@@ -1152,7 +1177,7 @@ paths:
             type: array
             items:
               type: string
-            example: [hashrate,hashrate_1m,hashrate_10m,hashrate_1h,asicTemp,vrTemp,asicVoltage,voltage,power,current,fanSpeed,fanRpm,fan2Rpm,wifiRssi,freeHeap,responseTime]
+            example: [hashrate,hashrate_1m,hashrate_10m,hashrate_1h,hashrateEffective,asicTemp,vrTemp,asicVoltage,voltage,power,current,fanSpeed,fanRpm,fan2Rpm,wifiRssi,freeHeap,responseTime]
           description: List of labels for which data should be retrieved
       tags:
         - system

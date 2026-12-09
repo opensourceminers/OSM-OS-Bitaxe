@@ -176,7 +176,7 @@
                 </div>
                 <div class="flex flex-col text-right whitespace-nowrap cursor-pointer">
                   <span appTooltip="Hashrate" tooltipPosition="top" class="font-medium text-lg">
-                    {{axe.hashRate | hashSuffix}}
+                    {{hashrateOf(axe) | hashSuffix}}
                   </span>
                   <div>
                     <span class="text-secondary cursor-pointer mr-2" appTooltip="Shares Rejected" tooltipPosition="top">
@@ -277,7 +277,7 @@
                       </div>
                     }
                   </td>
-                  <td class="py-3 px-2 font-medium">{{axe.hashRate | hashSuffix}}</td>
+                  <td class="py-3 px-2 font-medium">{{hashrateOf(axe) | hashSuffix}}</td>
                   <td class="py-3 px-2">
                     <p class="cursor-pointer m-0 font-medium" appTooltip="Shares Accepted" tooltipPosition="top">
                       {{axe.sharesAccepted | number: '1.0-0'}}

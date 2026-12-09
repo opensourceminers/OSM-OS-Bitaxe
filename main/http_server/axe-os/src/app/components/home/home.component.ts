@@ -36,7 +36,9 @@ type MessageType =
   | 'FALLBACK_STRATUM'
   | 'NOT_SOLO_MINING'
   | 'NO_MINING_REWARD'
-  | 'HARDWARE_FAULT';
+  | 'HARDWARE_FAULT'
+  | 'FAN_STOPPED'
+  | 'FAN_NO_SIGNAL';
 
 interface ISystemMessage {
   type: MessageType;
@@ -53,7 +55,8 @@ const HOME_CHART_HIDDEN_SENSORS = 'HOME_CHART_HIDDEN_SENSORS';
 const DASHBOARD_LAYOUT_KEY = 'DASHBOARD_LAYOUT_V1';
 const HIDDEN_WIDGETS_KEY = 'DASHBOARD_HIDDEN_WIDGETS';
 const DEFAULT_CELL_HEIGHT = 40;
-const DEFAULT_HIDDEN_SENSORS = new Set(['hashrate_1m', 'hashrate_10m', 'hashrate_1h', 'vrTemp', 'none']);
+// OSM: the effective hashrate is shown by default, the counted one (with the chip's errors) on request
+const DEFAULT_HIDDEN_SENSORS = new Set(['hashrate', 'hashrate_1m', 'hashrate_10m', 'hashrate_1h', 'vrTemp', 'none']);
 
 const WIDGET_DEFAULTS: WidgetDef[] = [
   { id: 'hashrate',    label: 'Hashrate',            x: 0, y: 0,   w: 3,  h: 5,  minW: 2, minH: 3 },
@@ -123,10 +126,11 @@ export class HomeComponent implements OnInit, OnDestroy {
     startTime: null
   });
 
-  public hashrateAverages: { label: string, key: 'hashRate_1m' | 'hashRate_10m' | 'hashRate_1h' }[] = [
-    { label: '1m', key: 'hashRate_1m' },
-    { label: '10m', key: 'hashRate_10m' },
-    { label: '1h', key: 'hashRate_1h' }
+  // OSM: averages of the effective hashrate (without the chip's errors)
+  public hashrateAverages: { label: string, key: 'hashRateEffective_1m' | 'hashRateEffective_10m' | 'hashRateEffective_1h' }[] = [
+    { label: '1m', key: 'hashRateEffective_1m' },
+    { label: '10m', key: 'hashRateEffective_10m' },
+    { label: '1h', key: 'hashRateEffective_1h' }
   ];
 
   @ViewChild('chart')
@@ -941,8 +945,8 @@ export class HomeComponent implements OnInit, OnDestroy {
 
         this.updateChartDataSources(info);
 
-        this.efficiency = this.calculateEfficiency(info, 'hashRate');
-        this.efficiencyAverage = this.calculateEfficiency(info, 'hashRate_1m');
+        this.efficiency = this.calculateEfficiency(info, 'hashRateEffective');
+        this.efficiencyAverage = this.calculateEfficiency(info, 'hashRateEffective_1m');
         this.expectedEfficiency = this.calculateEfficiency(info, 'expectedHashrate');
         this.networkDifficultyPercentage = this.getNetworkDifficultyPercentage(info);
         this.payoutPercentage = this.getPayoutPercentage(info);
@@ -1144,7 +1148,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     } else {
       parts.push(
         info.hostname,
-        (info.hashRate ? HashSuffixPipe.transform(info.hashRate) : ''),
+        (info.hashRateEffective ? HashSuffixPipe.transform(info.hashRateEffective) : ''),
         (info.temp ? `${info.temp}${info.temp2 > -1 ? `/${info.temp2}` : ''}${info.vrTemp ? `/${info.vrTemp}` : ''} °C` : ''),
         (!info.power_fault ? `${info.power} W` : ''),
         (info.bestDiff ? DiffSuffixPipe.transform(info.bestDiff) : ''),
@@ -1221,6 +1225,11 @@ export class HomeComponent implements OnInit, OnDestroy {
     updateMessage(!!info.overheat_mode, 'DEVICE_OVERHEAT', 'error', 'Device has overheated - See settings');
     updateMessage(!!info.power_fault, 'POWER_FAULT', 'error', `${info.power_fault} Check your Power Supply.`);
     updateMessage(!!info.hardware_fault, 'HARDWARE_FAULT', 'error', `${info.hardware_fault}`);
+    // OSM: fan watch (osm_fan_watch.c)
+    updateMessage(info.fanStatus === 'stopped', 'FAN_STOPPED', 'error',
+      'The fan is not turning - mining stopped to protect the device. Check the fan and its connector; mining resumes automatically once the fan turns.');
+    updateMessage(info.fanStatus === 'no_signal', 'FAN_NO_SIGNAL', 'warn',
+      'No fan speed signal although the fan is driven - check that the fan is connected and turning.');
     updateMessage(isFrequencyLow(info.frequency, frequencyOptions), 'FREQUENCY_LOW', 'warn', 'Device frequency is set low - See settings');
     updateMessage(!!info.isUsingFallbackStratum, 'FALLBACK_STRATUM', 'warn', 'Using fallback pool - Share stats reset. Check Pool Settings and / or reboot Device.');
     if (info.coinbaseOutputs && info.coinbaseOutputs.length > 0) {
@@ -1230,7 +1239,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     }
   }
 
-  private calculateEfficiency(info: ISystemInfo, key: 'hashRate' | 'hashRate_1m' | 'expectedHashrate'): number {
+  private calculateEfficiency(info: ISystemInfo, key: 'hashRateEffective' | 'hashRateEffective_1m' | 'expectedHashrate'): number {
     const hashrate = info[key];
     if (info.power_fault || hashrate <= 0) {
       return 0;
@@ -1429,7 +1438,8 @@ export class HomeComponent implements OnInit, OnDestroy {
       case eChartLabel.hashrate:
       case eChartLabel.hashrate_1m:
       case eChartLabel.hashrate_10m:
-      case eChartLabel.hashrate_1h:      return info.expectedHashrate;
+      case eChartLabel.hashrate_1h:
+      case eChartLabel.hashrateEffective: return info.expectedHashrate;
       case eChartLabel.errorPercentage:  return 1;
       case eChartLabel.asicTemp:
       case eChartLabel.asicTemp2:        return this.maxTemp;
@@ -1452,6 +1462,7 @@ export class HomeComponent implements OnInit, OnDestroy {
       case eChartLabel.hashrate_1m:        return info.hashRate_1m;
       case eChartLabel.hashrate_10m:       return info.hashRate_10m;
       case eChartLabel.hashrate_1h:        return info.hashRate_1h;
+      case eChartLabel.hashrateEffective:  return info.hashRateEffective;
       case eChartLabel.errorPercentage:    return info.errorPercentage;
       case eChartLabel.asicTemp:           return info.temp;
       case eChartLabel.asicTemp2:          return info.temp2;
@@ -1475,7 +1486,8 @@ export class HomeComponent implements OnInit, OnDestroy {
       case eChartLabel.hashrate:
       case eChartLabel.hashrate_1m:
       case eChartLabel.hashrate_10m:
-      case eChartLabel.hashrate_1h:      return {suffix: ' H/s', precision: 0};
+      case eChartLabel.hashrate_1h:
+      case eChartLabel.hashrateEffective: return {suffix: ' H/s', precision: 0};
       case eChartLabel.errorPercentage:  return {suffix: ' %', precision: 2};
       case eChartLabel.asicTemp:
       case eChartLabel.asicTemp2:
@@ -1501,6 +1513,7 @@ export class HomeComponent implements OnInit, OnDestroy {
       case eChartLabel.hashrate_1m:
       case eChartLabel.hashrate_10m:
       case eChartLabel.hashrate_1h:
+      case eChartLabel.hashrateEffective:
         return HashSuffixPipe.transform(value, args);
       case eChartLabel.freeHeap:
         return ByteSuffixPipe.transform(value, args);

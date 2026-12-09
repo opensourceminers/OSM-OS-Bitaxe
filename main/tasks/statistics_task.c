@@ -174,6 +174,7 @@ void statistics_task(void * pvParameters)
                 statsData.hashrate_10m = sys_module->hashrate_10m;
                 statsData.hashrate_1h = sys_module->hashrate_1h;
                 statsData.errorPercentage = sys_module->error_percentage;
+                statsData.hashrateEffective = sys_module->osm_hashrate_effective;
                 statsData.chipTemperature = power_management->chip_temp_avg;
                 statsData.chipTemperature2 = power_management->chip_temp2_avg;
                 statsData.vrTemperature = power_management->vr_temp;

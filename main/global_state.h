@@ -73,9 +73,15 @@ typedef struct SystemModule
     float hashrate_10m;
     float hashrate_1h;
     float error_percentage;
+    // OSM: hashrate without the chip's errors (counter x (1 - error rate)), with the same averages
+    float osm_hashrate_effective;
+    float osm_hashrate_effective_1m;
+    float osm_hashrate_effective_10m;
+    float osm_hashrate_effective_1h;
     int64_t start_time_us;
     uint64_t shares_accepted;
     uint64_t shares_rejected;
+    uint32_t osm_duplicate_shares;   // OSM: duplicate results not sent to the pool (osm_share_filter.c)
     uint16_t shares_pending;
     uint64_t work_received;
     RejectedReasonStat rejected_reason_stats[10];
@@ -107,6 +113,7 @@ typedef struct SystemModule
     char pool_connection_info[64];
     bool overheat_mode;
     bool mining_paused;
+    bool osm_fan_stopped;            // OSM: mining stopped because the fan does not turn (osm_fan_watch.c)
     bool pools_unavailable;
     uint16_t power_fault;
     uint32_t lastClockSync;

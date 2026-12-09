@@ -65,6 +65,10 @@ export class SystemApiService {
         hashRate_1m: 476,
         hashRate_10m: 477,
         hashRate_1h: 478,
+        hashRateEffective: 465,
+        hashRateEffective_1m: 470,
+        hashRateEffective_10m: 472,
+        hashRateEffective_1h: 474,
         expectedHashrate: 420,
         errorPercentage: 0.2,
         bestDiff: 238214491,
@@ -88,6 +92,7 @@ export class SystemApiService {
         apEnabled: 0,
         sharesAccepted: 1,
         sharesRejected: 10,
+        duplicateSharesDropped: 0,
         sharesPending: 0,
         sharesRejectedReasons: [
           { message: "Above target", count: 8 },
@@ -189,6 +194,7 @@ export class SystemApiService {
         statsFrequency: 30,
         fanrpm: 3583,
         fan2rpm: 4146,
+        fanStatus: "ok" as const,
 
         boardtemp1: 30,
         boardtemp2: 40,

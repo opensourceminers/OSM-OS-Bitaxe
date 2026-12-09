@@ -3,6 +3,7 @@ export enum eChartLabel {
     hashrate_1m = 'Hashrate 1m',
     hashrate_10m = 'Hashrate 10m',
     hashrate_1h = 'Hashrate 1h',
+    hashrateEffective = 'Hashrate (effective)', // OSM: without the chip's errors
     asicTemp = 'ASIC Temp',
     asicTemp2 = 'ASIC Temp 2',
     errorPercentage = 'Error %',
@@ -21,7 +22,7 @@ export enum eChartLabel {
 }
 
 export const ChartUnitGroups: { name: string, value: string, labels: string[] }[] = [
-    { name: 'Hashrate (H/s)', value: 'hashrate', labels: ['hashrate', 'hashrate_1m', 'hashrate_10m', 'hashrate_1h'] },
+    { name: 'Hashrate (H/s)', value: 'hashrate', labels: ['hashrateEffective', 'hashrate', 'hashrate_1m', 'hashrate_10m', 'hashrate_1h'] },
     { name: 'Temperature (°C)', value: 'temperature', labels: ['asicTemp', 'asicTemp2', 'vrTemp'] },
     { name: 'Voltage (V)', value: 'voltage', labels: ['asicVoltage', 'voltage'] },
     { name: 'Power (W)', value: 'power', labels: ['power'] },

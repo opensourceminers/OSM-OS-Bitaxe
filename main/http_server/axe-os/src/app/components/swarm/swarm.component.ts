@@ -85,6 +85,11 @@ export class SwarmComponent implements OnInit, OnDestroy {
 
   public isSortDropdownOpen = false;
 
+  // OSM: effective hashrate (without the chip's errors) where the device reports it
+  hashrateOf(axe: any): number {
+    return axe?.hashRateEffective ?? axe?.hashRate ?? 0;
+  }
+
   getSelectedSortLabel(): string {
     const selected = this.sortOptions.find(opt => opt.value.sortField === this.selectedSort.sortField && opt.value.sortDirection === this.selectedSort.sortDirection);
     return selected ? selected.label : 'Sort';
@@ -550,7 +555,7 @@ private isIpAddress(value: string): boolean {
   }
 
   private calculateTotals() {
-    this.totals.hashRate = this.swarm.reduce((sum, axe) => sum + (axe.hashRate || 0), 0);
+    this.totals.hashRate = this.swarm.reduce((sum, axe) => sum + (this.hashrateOf(axe) || 0), 0);
     this.totals.power = this.swarm.reduce((sum, axe) => sum + (axe.power || 0), 0);
     this.totals.bestDiff = this.swarm.reduce((max, axe) => Math.max(max, axe.bestDiff || 0), 0);
   }

@@ -35,7 +35,7 @@
             @if (!info.power_fault) {
               <div class="flex items-center justify-between gap-2 mb-4">
                 <span class="font-medium text-2xl whitespace-nowrap">
-                  {{info.hashRate | hashSuffix}}
+                  {{info.hashRateEffective | hashSuffix}}
                 </span>
                 <table class="text-sm">
                   <thead>
@@ -44,6 +44,12 @@
                         <tooltip-text-icon class="pl-2"
                           text="Error"
                           tooltip="Hash error percentage as reported by the ASIC. A small amount of errors every few seconds is normal. Frequency changes, agressive overclocking, undervoltage or a bad power supply can significantly increase the error rate."
+                        />
+                      </th>
+                      <th class="p-0 pl-3 text-secondary font-normal leading-none">
+                        <tooltip-text-icon
+                          text="Counted"
+                          tooltip="Hashrate counted by the ASIC, including the results it computed wrongly (Error). The large value is the effective hashrate: counted minus errors, which is what reaches the pool."
                         />
                       </th>
                       @if (info.expectedHashrate) {
@@ -57,6 +63,9 @@
                     <tr>
                       <td class="p-0 text-center leading-none">
                         {{info.errorPercentage | number: '1.2-2'}}%
+                      </td>
+                      <td class="p-0 pl-3 text-center leading-none whitespace-nowrap">
+                        {{info.hashRate | hashSuffix}}
                       </td>
                       @if (info.expectedHashrate) {
                         <td class="p-0 pl-3 text-center leading-none whitespace-nowrap">
@@ -180,6 +189,17 @@
                   [split]=false />
               </div>
             }
+          }
+          @if ((info.duplicateSharesDropped ?? 0) > 0) {
+            <div>
+              <span class="text-secondary font-medium">
+                {{ info.duplicateSharesDropped | number: '1.0-0' }}
+              </span>
+              <tooltip-text-icon
+                text="duplicates not sent"
+                tooltip="The chip reported the same result twice, which happens briefly when the frequency changes. The firmware sends it only once, so the pool does not reject it as a duplicate."
+                [split]=false />
+            </div>
           }
         </div>
       </div>

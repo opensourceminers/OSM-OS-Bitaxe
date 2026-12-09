@@ -20,7 +20,7 @@ fbstratumpass,data,string,x
 fbstratumdiff,data,u16,1000
 fbstratumxnsum,data,u16,0
 asicfrequency,data,u16,750
-asicvoltage,data,u16,1200
+asicvoltage,data,u16,1250
 asicmodel,data,string,BM1370
 devicemodel,data,string,gamma
 boardversion,data,string,601

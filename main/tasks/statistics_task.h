@@ -16,6 +16,7 @@ struct StatisticsData
     float hashrate_10m;
     float hashrate_1h;
     float errorPercentage;
+    float hashrateEffective; // OSM: counted hashrate x (1 - error rate)
     float chipTemperature;
     float chipTemperature2;
     float vrTemperature;

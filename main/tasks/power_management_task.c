@@ -143,7 +143,8 @@ void POWER_MANAGEMENT_task(void * pvParameters)
 
         power_management->vr_temp = Power_get_vreg_temp(GLOBAL_STATE);
         // User pause, hardware fault, or all pools unreachable
-        bool wants_stop = sys_module->mining_paused || sys_module->hardware_fault || sys_module->pools_unavailable;
+        bool wants_stop = sys_module->mining_paused || sys_module->hardware_fault || sys_module->pools_unavailable ||
+                          sys_module->osm_fan_stopped; // OSM: fan does not turn (osm_fan_watch.c)
         if (wants_stop && !is_paused) {
             mining_stop(GLOBAL_STATE);
             is_paused = true;

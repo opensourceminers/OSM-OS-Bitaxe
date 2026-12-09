@@ -10,7 +10,9 @@ import {
   SystemAsic as ISystemASIC,
   SystemScoreboardEntry as ISystemScoreboardEntry,
   Settings,
-  GenericResponse
+  GenericResponse,
+  OsmBurninStatus,
+  OsmBurninRequest
 } from '../generated/models';
 import { Api } from '../generated/api';
 import * as functions from '../generated/functions';
@@ -357,6 +359,21 @@ export class SystemApiService {
     }
 
     return of({ message: 'Block found notification dismissed (mock)' });
+  }
+
+  // OSM: burn-in / shop test mode (osm_burnin.c)
+  public getOsmBurnin(): Observable<OsmBurninStatus> {
+    if (!environment.mock && this.api) {
+      return from(this.api.invoke(functions.getOsmBurnin, {})).pipe(timeout(API_TIMEOUT));
+    }
+    return of<OsmBurninStatus>({ state: 'idle', minMinutes: 5, maxMinutes: 240, settleSeconds: 180 });
+  }
+
+  public postOsmBurnin(body: OsmBurninRequest): Observable<GenericResponse> {
+    if (!environment.mock && this.api) {
+      return from(this.api.invoke(functions.postOsmBurnin, { body }) as Promise<GenericResponse>);
+    }
+    return of<GenericResponse>({ message: body.action === 'start' ? 'Test started' : 'Test stopped' });
   }
 
   public pauseMining(uri: string = ''): Observable<GenericResponse> {

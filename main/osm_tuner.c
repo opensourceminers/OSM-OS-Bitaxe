@@ -45,6 +45,7 @@
 #include "nvs_config.h"
 #include "osm_tuner.h"
 #include "TPS546.h"
+#include "osm_burnin.h"
 
 static const char * TAG = "osm_tuner";
 
@@ -147,6 +148,7 @@ static int vr_off_samples;
 static int64_t last_temp_step_us;
 static int64_t last_current_step_us;
 static bool guard_stepped;                     // a guard of this module lowered the setting
+static uint32_t guard_events;                  // guard step downs since boot (burn-in report)
 
 // nvs_config_set_*() only queue the value; nvs_task applies it a moment later. Until our
 // own change shows up in the getters, the old (or a half-applied) setting must not be
@@ -186,6 +188,11 @@ static void set_status(const char * fmt, ...)
     taskENTER_CRITICAL(&status_mux);
     memcpy(ao_status, buf, sizeof(ao_status));
     taskEXIT_CRITICAL(&status_mux);
+}
+
+uint32_t OSM_TUNER_guard_events(void)
+{
+    return guard_events;
 }
 
 void OSM_TUNER_get_status(char * buf, size_t len)
@@ -310,6 +317,7 @@ static void check_temp_guard(GlobalState * g, int64_t now)
     uint16_t mhz = current_mhz(), mv = current_mv(), new_mhz, new_mv;
     if (lower_step(g, &new_mhz, &new_mv)) {
         guard_stepped = true;
+        guard_events++;
         ESP_LOGW(TAG, "temp guard: chip %.1f C (limit %.0f), regulator %.0f C (limit %.0f), %u MHz / %u mV -> %u MHz / %u mV (saved)",
                  chip, limit, vr, vr_limit, mhz, mv, new_mhz, new_mv);
     } else {
@@ -338,6 +346,7 @@ static void check_current_guard(GlobalState * g, int64_t now)
     uint16_t mhz = current_mhz(), mv = current_mv(), new_mhz, new_mv;
     if (lower_step(g, &new_mhz, &new_mv)) {
         guard_stepped = true;
+        guard_events++;
         ESP_LOGW(TAG, "current guard: iout %.2f A above %.1f A, %u MHz / %u mV -> %u MHz / %u mV (saved)", iout, guard,
                  mhz, mv, new_mhz, new_mv);
     } else {
@@ -361,6 +370,7 @@ static void check_vr_off(GlobalState * g, int64_t now)
     vr_off_samples = 0;
     uint16_t mhz = current_mhz(), new_mhz, new_mv;
     bool lowered = lower_step(g, &new_mhz, &new_mv);
+    guard_events++;
     ESP_LOGE(TAG, "current guard: regulator shut down at %u MHz (vout %.0f mV), %s", mhz,
              g->POWER_MANAGEMENT_MODULE.core_voltage,
              lowered ? "restarting one step lower" : "already at the lowest frequency");
@@ -708,6 +718,14 @@ void OSM_TUNER_tick(GlobalState * GLOBAL_STATE, bool mining_stopped)
     }
     // a guard just saved a lower step: let it arrive before the optimizer looks again
     if (setting_pending(now)) {
+        return;
+    }
+    // the burn-in test assesses the setting it started with: autotune waits, guards stay on
+    if (OSM_BURNIN_active() && nvs_config_get_bool(NVS_CONFIG_AUTO_OPTIMIZE)) {
+        set_status("paused for the test");
+        if (ao.active) {
+            ao_restart_window(now, true);
+        }
         return;
     }
     auto_optimize(GLOBAL_STATE, !mining, now);

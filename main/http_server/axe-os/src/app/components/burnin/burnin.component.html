@@ -1,0 +1,121 @@
+<div class="card burnin-noprint">
+  <h2>Burn-in test</h2>
+  <p class="text-secondary mt-2 mb-4 max-w-3xl">
+    Runs the miner for the chosen time at its current frequency and voltage and checks hashrate, chip errors,
+    temperatures, fan, power supply and shares. The first {{ (status?.settleSeconds ?? 180) / 60 }} minutes are warm-up
+    and are not assessed. Autotune pauses during the test; the guards stay active. The report is stored on the device
+    and can be printed or saved as PDF.
+  </p>
+
+  @if (loadError) {
+    <p class="text-red-500 mb-4">{{ loadError }}</p>
+  }
+
+  @if (status && !running) {
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="font-medium mr-2">Duration</span>
+      @for (d of durations; track d) {
+        <button type="button" class="btn" [ngClass]="d === minutes ? 'btn-primary' : 'btn-secondary'" (click)="minutes = d">
+          {{ d }} min
+        </button>
+      }
+      <button type="button" class="btn btn-primary md:ml-4" [disabled]="busy" (click)="start()">Start test</button>
+    </div>
+  }
+
+  @if (running && live) {
+    <div class="flex flex-wrap items-center gap-4 mb-2">
+      <span class="font-medium">Test running: {{ live.frequency }} MHz / {{ live.coreVoltage }} mV</span>
+      <span class="text-secondary">{{ remaining(live) }} remaining of {{ live.minutes }} min</span>
+      @if (inWarmup(live)) {
+        <span class="burnin-warning">Warm-up, values follow</span>
+      }
+    </div>
+    <div class="burnin-progress mb-4"><div [style.width.%]="progressPercent(live)"></div></div>
+
+    <table class="burnin-table mb-4">
+      <tr><td>Hashrate (effective)</td><td>{{ hashrate(live.values?.['hashrateEffective']) }}</td></tr>
+      <tr><td>Hashrate (counted / expected)</td><td>{{ hashrate(live.values?.['hashrateCounted']) }} / {{ hashrate(live.values?.['hashrateExpected']) }}</td></tr>
+      <tr><td>Power / efficiency</td><td>{{ number(live.values?.['power'], 1, 'W') }} / {{ number(live.values?.['efficiency'], 1, 'J/TH') }}</td></tr>
+    </table>
+
+    @if (live.checks?.length) {
+      <table class="burnin-table mb-4">
+        <thead><tr><th>Check</th><th>Value</th><th>Limit (warning)</th><th>Result</th></tr></thead>
+        @for (c of live.checks; track c.id) {
+          <tr>
+            <td>{{ checkLabel(c.id).en }}</td>
+            <td>{{ checkValue(c, live) }}</td>
+            <td class="text-secondary">{{ checkLimit(c) }}</td>
+            <td [ngClass]="resultClass(c.result)">{{ resultLabel(c.result).en }}</td>
+          </tr>
+        }
+      </table>
+    }
+
+    <button type="button" class="btn btn-danger" [disabled]="busy" (click)="stop()">Stop test</button>
+  }
+</div>
+
+@if (report) {
+  <div class="card mt-4" id="burnin-report">
+    <div class="flex flex-wrap items-start justify-between gap-4 mb-4">
+      <div>
+        <h2 class="m-0">Prüfprotokoll / Test report</h2>
+        <div class="text-secondary">{{ report.device?.family }} {{ report.device?.board }} · {{ report.device?.asic }}</div>
+      </div>
+      <div class="burnin-badge" [ngClass]="resultClass(report.result)">
+        {{ resultLabel(report.result).de }} / {{ resultLabel(report.result).en }}
+      </div>
+    </div>
+
+    <table class="burnin-table mb-4">
+      <tr><td>MAC</td><td>{{ report.device?.mac || '–' }}</td></tr>
+      <tr><td>Hostname</td><td>{{ report.device?.hostname || '–' }}</td></tr>
+      <tr><td>Firmware</td><td>{{ report.device?.firmware || '–' }}</td></tr>
+      <tr><td>Beginn / Start</td><td>{{ dateTime(report.started) }}</td></tr>
+      <tr><td>Dauer / Duration</td><td>{{ duration(report.durationSeconds) }}
+        @if (report.setting?.minutes) { <span class="text-secondary">({{ report.setting?.minutes }} min geplant / planned)</span> }</td></tr>
+      @if (report.setting) {
+        <tr><td>Einstellung / Setting</td><td>{{ report.setting.frequency }} MHz / {{ report.setting.coreVoltage }} mV
+          <span class="text-secondary">· Autotune {{ report.setting.autotune ? 'an / on' : 'aus / off' }}</span></td></tr>
+      }
+    </table>
+
+    @if (report.result === 'interrupted') {
+      <p class="burnin-fail mb-4">
+        Das Gerät wurde während des Tests neu gestartet. / The device restarted during the test.
+      </p>
+    }
+
+    @if (report.checks?.length) {
+      <table class="burnin-table mb-4">
+        <thead>
+          <tr><th>Prüfung / Check</th><th>Wert / Value</th><th>Grenze (Hinweis) / Limit (warning)</th><th>Ergebnis / Result</th></tr>
+        </thead>
+        @for (c of report.checks; track c.id) {
+          <tr>
+            <td>{{ checkLabel(c.id).de }}<br><span class="text-secondary">{{ checkLabel(c.id).en }}</span></td>
+            <td>{{ checkValue(c, report) }}</td>
+            <td class="text-secondary">{{ checkLimit(c) }}</td>
+            <td [ngClass]="resultClass(c.result)">{{ resultLabel(c.result).de }}<br>{{ resultLabel(c.result).en }}</td>
+          </tr>
+        }
+      </table>
+
+      <table class="burnin-table mb-4">
+        <tr><td>Hashrate effektiv / effective</td><td>{{ hashrate(report.values?.['hashrateEffective']) }}</td></tr>
+        <tr><td>Hashrate gezählt / counted (erwartet / expected)</td><td>{{ hashrate(report.values?.['hashrateCounted']) }} ({{ hashrate(report.values?.['hashrateExpected']) }})</td></tr>
+        <tr><td>Leistung / Power</td><td>{{ number(report.values?.['power'], 1, 'W') }}</td></tr>
+        <tr><td>Effizienz / Efficiency</td><td>{{ number(report.values?.['efficiency'], 1, 'J/TH') }}</td></tr>
+        <tr><td>Chiptemperatur Mittel / Chip temperature mean</td><td>{{ number(report.values?.['chipMean'], 1, '°C') }}</td></tr>
+        <tr><td>Lüfter Mittel / Fan mean</td><td>{{ number(report.values?.['fanMean'], 0, '%') }}</td></tr>
+      </table>
+    }
+
+    <div class="flex flex-wrap gap-2 burnin-noprint">
+      <button type="button" class="btn btn-primary" (click)="print()">Print / PDF</button>
+      <button type="button" class="btn btn-secondary" (click)="download()">Download JSON</button>
+    </div>
+  </div>
+}

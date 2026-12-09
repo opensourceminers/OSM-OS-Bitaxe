@@ -31,6 +31,7 @@ export class AppMenuComponent implements OnInit {
           { label: 'Swarm', icon: 'pi pi-fw pi-sitemap', routerLink: ['swarm'] },
           { label: 'Logs', icon: 'pi pi-fw pi-list', routerLink: ['logs'] },
           { label: 'System', icon: 'pi pi-fw pi-wave-pulse', routerLink: ['system'] },
+          { label: 'Test', icon: 'pi pi-fw pi-verified', routerLink: ['test'] }, // OSM: burn-in
           { separator: true },
 
           { label: 'Pool', icon: 'pi pi-fw pi-server', routerLink: ['pool'] },

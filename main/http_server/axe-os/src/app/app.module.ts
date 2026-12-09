@@ -30,6 +30,7 @@ import { ConfettiComponent } from './components/confetti/confetti.component';
 import { SnowflakesComponent } from './components/snowflakes/snowflakes.component';
 import { LogsComponent } from './components/logs/logs.component';
 import { SystemComponent } from './components/system/system.component';
+import { BurninComponent } from './components/burnin/burnin.component';
 import { UpdateComponent } from './components/update/update.component';
 import { NetworkComponent } from './components/network/network.component';
 import { SettingsComponent } from './components/settings/settings.component';
@@ -59,6 +60,7 @@ const components = [
   NetworkComponent,
   LogsComponent,
   SystemComponent,
+  BurninComponent,
   UpdateComponent,
   PoolComponent
 ];

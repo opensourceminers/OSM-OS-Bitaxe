@@ -29,6 +29,7 @@
 #include "cJSON.h"
 #include "global_state.h"
 #include "nvs_config.h"
+#include "osm_burnin.h"
 #include "system.h"
 #include "connect.h"
 #include "statistics_task.h"
@@ -1379,6 +1380,97 @@ static esp_err_t POST_mining_resume(httpd_req_t * req)
     return res;
 }
 
+// OSM: burn-in / shop test mode (osm_burnin.c)
+static esp_err_t GET_osm_burnin(httpd_req_t * req)
+{
+    if (is_network_allowed(req) != ESP_OK) {
+        return httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "Unauthorized");
+    }
+    httpd_resp_set_type(req, "application/json");
+    if (set_cors_headers(req) != ESP_OK) {
+        httpd_resp_send_500(req);
+        return ESP_OK;
+    }
+    cJSON * root = cJSON_CreateObject();
+    if (root == NULL) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Internal error");
+        return ESP_OK;
+    }
+    OSM_BURNIN_add_json(root, GLOBAL_STATE);
+    esp_err_t res = HTTP_send_json(req, root, &api_common_prebuffer_len);
+    cJSON_Delete(root);
+    return res;
+}
+
+// body: {"action": "start", "minutes": 30} or {"action": "stop"}
+static esp_err_t POST_osm_burnin(httpd_req_t * req)
+{
+    if (is_network_allowed(req) != ESP_OK) {
+        return httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "Unauthorized");
+    }
+    if (set_cors_headers(req) != ESP_OK) {
+        httpd_resp_send_500(req);
+        return ESP_OK;
+    }
+    char buf[128];
+    int total = req->content_len;
+    if (total <= 0 || total >= (int) sizeof(buf)) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid request body");
+    }
+    int received = 0;
+    while (received < total) {
+        int r = httpd_req_recv(req, buf + received, total - received);
+        if (r <= 0) {
+            return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to receive body");
+        }
+        received += r;
+    }
+    buf[received] = '\0';
+
+    cJSON * body = cJSON_Parse(buf);
+    cJSON * action = body ? cJSON_GetObjectItem(body, "action") : NULL;
+    if (!cJSON_IsString(action)) {
+        cJSON_Delete(body);
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Missing action");
+    }
+
+    const char * message;
+    if (strcmp(action->valuestring, "start") == 0) {
+        cJSON * minutes = cJSON_GetObjectItem(body, "minutes");
+        esp_err_t err = cJSON_IsNumber(minutes) ? OSM_BURNIN_start(GLOBAL_STATE, (uint16_t) minutes->valueint)
+                                                : ESP_ERR_INVALID_ARG;
+        if (err == ESP_ERR_INVALID_ARG) {
+            cJSON_Delete(body);
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid test duration");
+        }
+        if (err != ESP_OK) {
+            cJSON_Delete(body);
+            httpd_resp_set_status(req, "409 Conflict");
+            httpd_resp_set_type(req, "text/plain");
+            return httpd_resp_sendstr(req, "A test is already running, or mining is stopped");
+        }
+        message = "Test started";
+    } else if (strcmp(action->valuestring, "stop") == 0) {
+        OSM_BURNIN_stop(GLOBAL_STATE);
+        message = "Test stopped";
+    } else {
+        cJSON_Delete(body);
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Unknown action");
+    }
+    cJSON_Delete(body);
+
+    httpd_resp_set_type(req, "application/json");
+    cJSON * resp = cJSON_CreateObject();
+    if (resp == NULL) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Internal error");
+        return ESP_OK;
+    }
+    cJSON_AddStringToObject(resp, "message", message);
+    esp_err_t res = HTTP_send_json(req, resp, &api_common_prebuffer_len);
+    cJSON_Delete(resp);
+    return res;
+}
+
 /* Simple handler for getting system handler */
 static esp_err_t GET_system_info(httpd_req_t * req)
 {
@@ -1857,7 +1949,7 @@ esp_err_t start_rest_server(GlobalState * global_state)
     config.uri_match_fn = httpd_uri_match_wildcard;
     config.stack_size = 8192;
     config.max_open_sockets = 20;
-    config.max_uri_handlers = 25;
+    config.max_uri_handlers = 30; // OSM: 25 upstream + burn-in test (2)
     config.close_fn = websocket_close_fn;
     config.lru_purge_enable = true;
     config.keep_alive_enable = true;
@@ -1962,6 +2054,23 @@ esp_err_t start_rest_server(GlobalState * global_state)
         .user_ctx = rest_context
     };
     httpd_register_uri_handler(server, &system_restart_uri);
+
+    // OSM: burn-in / shop test mode
+    httpd_uri_t osm_burnin_get_uri = {
+        .uri = "/api/osm/burnin",
+        .method = HTTP_GET,
+        .handler = GET_osm_burnin,
+        .user_ctx = rest_context
+    };
+    httpd_register_uri_handler(server, &osm_burnin_get_uri);
+
+    httpd_uri_t osm_burnin_post_uri = {
+        .uri = "/api/osm/burnin",
+        .method = HTTP_POST,
+        .handler = POST_osm_burnin,
+        .user_ctx = rest_context
+    };
+    httpd_register_uri_handler(server, &osm_burnin_post_uri);
 
     httpd_uri_t system_mining_pause_uri = {
         .uri = "/api/system/pause",

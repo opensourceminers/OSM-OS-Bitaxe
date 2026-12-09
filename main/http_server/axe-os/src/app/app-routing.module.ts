@@ -4,6 +4,7 @@ import { RouterModule, Routes } from '@angular/router';
 import { HomeComponent } from './components/home/home.component';
 import { LogsComponent } from './components/logs/logs.component';
 import { SystemComponent } from './components/system/system.component';
+import { BurninComponent } from './components/burnin/burnin.component';
 import { UpdateComponent } from './components/update/update.component';
 import { SettingsComponent } from './components/settings/settings.component';
 import { NetworkComponent } from './components/network/network.component';
@@ -47,6 +48,11 @@ const routes: Routes = [
         path: 'system',
         component: SystemComponent,
         title: `${TITLE_PREFIX} System`,
+      },
+      {
+        path: 'test',
+        component: BurninComponent,
+        title: `${TITLE_PREFIX} Test`,
       },
       {
         path: 'update',

@@ -24,6 +24,123 @@ components:
       properties:
         message:
           type: string
+    OsmBurninCheck:
+      type: object
+      description: OSM - one check of the burn-in test
+      required: [id, value, unit, pass, warning, result]
+      properties:
+        id:
+          type: string
+          enum: [hashrate, errors, chip, regulator, fan, supply, shares, stability]
+        value:
+          type: number
+        unit:
+          type: string
+        pass:
+          type: number
+          description: limit for "pass"
+        warning:
+          type: number
+          description: limit for "warning"
+        result:
+          type: string
+          enum: [pass, warning, fail]
+    OsmBurninAssessment:
+      type: object
+      description: OSM - values and checks of a running test (live) or the last test (report)
+      required: [state, result]
+      properties:
+        state:
+          type: string
+          enum: [running, completed, aborted, interrupted]
+        result:
+          type: string
+          description: pass, warning, fail; none while no values yet; aborted or interrupted for a test that did not finish
+        values:
+          type: object
+          additionalProperties:
+            type: number
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/OsmBurninCheck'
+        miningStopped:
+          type: boolean
+        overheat:
+          type: boolean
+        version:
+          type: integer
+        started:
+          type: number
+          description: start time (Unix seconds, 0 if the clock was not set yet)
+        finished:
+          type: number
+        durationSeconds:
+          type: number
+        minutes:
+          type: number
+        elapsedSeconds:
+          type: number
+        frequency:
+          type: number
+        coreVoltage:
+          type: number
+        device:
+          type: object
+          properties:
+            board:
+              type: string
+            asic:
+              type: string
+            asicCount:
+              type: number
+            family:
+              type: string
+            firmware:
+              type: string
+            mac:
+              type: string
+            hostname:
+              type: string
+        setting:
+          type: object
+          properties:
+            frequency:
+              type: number
+            coreVoltage:
+              type: number
+            autotune:
+              type: boolean
+            minutes:
+              type: number
+    OsmBurninStatus:
+      type: object
+      description: OSM - burn-in test state, live values and the last report
+      required: [state, minMinutes, maxMinutes, settleSeconds]
+      properties:
+        state:
+          type: string
+          enum: [idle, running]
+        minMinutes:
+          type: number
+        maxMinutes:
+          type: number
+        settleSeconds:
+          type: number
+        live:
+          $ref: '#/components/schemas/OsmBurninAssessment'
+        report:
+          $ref: '#/components/schemas/OsmBurninAssessment'
+    OsmBurninRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [start, stop]
+        minutes:
+          type: number
+          description: test duration for "start" (minMinutes..maxMinutes)
     UpdateSettingsResponse:
       type: object
       properties:
@@ -1209,6 +1326,47 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/SystemScoreboardEntry'
+
+  /api/osm/burnin:
+    get:
+      summary: Burn-in test state (OSM)
+      description: State of the shop test mode, live values while it runs and the last test report
+      operationId: getOsmBurnin
+      tags:
+        - system
+      responses:
+        '200':
+          description: Test state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OsmBurninStatus'
+        '401':
+          description: Unauthorized - Client not in allowed network range
+    post:
+      summary: Start or stop the burn-in test (OSM)
+      operationId: postOsmBurnin
+      tags:
+        - system
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OsmBurninRequest'
+      responses:
+        '200':
+          description: Test started or stopped
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          description: Invalid request (unknown action or test duration)
+        '401':
+          description: Unauthorized - Client not in allowed network range
+        '409':
+          description: A test is already running, or mining is stopped
 
   /api/system/pause:
     post:

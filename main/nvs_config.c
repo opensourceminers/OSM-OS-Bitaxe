@@ -136,6 +136,9 @@ static Settings settings[NVS_CONFIG_COUNT] = {
     [NVS_CONFIG_AUTO_OPTIMIZE_TRIP]                    = {.nvs_key_name = "autoopt_trip",    .type = TYPE_U16},
     // OSM: rating of the power supply in A; the autotune stays within it (0 = no limit)
     [NVS_CONFIG_PSU_AMPS]                              = {.nvs_key_name = "psu_amps",        .type = TYPE_U16,   .default_value = {.u16 = 6},                                           .rest_name = "powerSupplyAmps",                    .min = 0,  .max = 30},
+    // OSM burn-in test (osm_burnin.c): last report (JSON) and "a test is running" (to report a restart)
+    [NVS_CONFIG_BURNIN_REPORT]                         = {.nvs_key_name = "burnin_report",   .type = TYPE_STR,   .default_value = {.str = ""}},
+    [NVS_CONFIG_BURNIN_RUN]                            = {.nvs_key_name = "burnin_run",      .type = TYPE_U16},
 };
 
 Settings *nvs_config_get_settings(NvsConfigKey key)

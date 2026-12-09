@@ -188,7 +188,7 @@
               </div>
             }
           }
-          @if ((info.duplicateSharesDropped ?? 0) > 0) {
+          @if (info.duplicateSharesDropped > 0) {
             <div>
               <span class="text-secondary font-medium">
                 {{ info.duplicateSharesDropped | number: '1.0-0' }}

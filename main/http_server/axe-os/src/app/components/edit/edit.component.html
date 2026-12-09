@@ -51,8 +51,9 @@
             <small class="block mt-1 text-secondary">
               Finds the highest frequency/voltage step this device holds in its place: after 20 minutes with
               headroom (chip at most 65 °C, current, power supply) it tries the next step for 13 minutes and keeps it
-              only if the real hashrate (minus the chip's errors) goes up. Steps down on its own when it gets warmer.
-              Frequency and voltage are set automatically while Autotune is on.
+              only if the real hashrate (minus the chip's errors) goes up. It also fine-tunes the voltage of each step
+              to the chip (less when it makes almost no errors, more when it makes many) and steps down on its own
+              when it gets warmer. Frequency and voltage are set automatically while Autotune is on.
             </small>
             @if (form.controls['autoOptimize'].value && autoOptimizeStatus && autoOptimizeStatus !== 'off') {
               <small class="block mt-1 font-medium">Status: {{ autoOptimizeStatus }}</small>

@@ -89,6 +89,7 @@ typedef enum {
     // OSM auto-optimizer (osm_tuner.c)
     NVS_CONFIG_AUTO_OPTIMIZE,
     NVS_CONFIG_AUTO_OPTIMIZE_TRIP,
+    NVS_CONFIG_AUTO_OPTIMIZE_TRIM,
     NVS_CONFIG_PSU_AMPS,
     // OSM burn-in test (osm_burnin.c)
     NVS_CONFIG_BURNIN_REPORT,

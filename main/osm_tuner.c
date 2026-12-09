@@ -23,6 +23,13 @@
 // misses only because of errors gets one retry with 25 mV more. Failed steps are left
 // alone for 6/12/24/48 h; the guards step down along the same steps.
 //
+// Voltage fine-tuning: when no step up is possible, autotune tries 25 mV less on the current
+// step if the chip makes almost no errors (< 0.3 %; kept if the effective hashrate does not
+// drop and errors stay < 1 %), or 25 mV more if it makes many (> 1.5 %; kept only with 1 %
+// more effective hashrate and headroom). The learned offset per step (at most +-50 mV) is
+// kept in NVS "autoopt_trim"; a step not learned yet starts with the offset of the step below.
+// Less voltage means less power and supply current, which can open the next step on a 6 A supply.
+//
 // Power supply (setting "psu_amps", default 6 A = the usual 5 V 6 A supply of a Gamma):
 // the TPS546 does not measure its input current, so the optimizer estimates it from the
 // dashboard power (Vout x Iout + 5 W for the rest of the board) / Vin. A step up needs
@@ -33,6 +40,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -86,6 +94,16 @@ static const char * TAG = "osm_tuner";
 #define AO_UP_POWER_MARGIN_W 3.0f              // headroom to the family's max power
 #define AO_UP_PSU_MARGIN_A 0.4f                // headroom to the power supply rating to try a step up
 #define AO_PSU_OVER_FACTOR 1.03f               // a kept step that later draws 3 % more is left
+// voltage fine-tuning per step (learned offset to the step's voltage, kept in NVS)
+#define AO_TRIM_MV 25                          // one trim step
+#define AO_TRIM_MAX_MV 50                      // at most this far from the step's voltage
+#define AO_TRIM_DOWN_ERROR_PCT 0.3f            // try less voltage below this error rate
+#define AO_TRIM_DOWN_KEEP_ERROR_PCT 1.0f       // ... and keep it only below this one
+#define AO_TRIM_DOWN_MAX_LOSS 0.005f           // ... losing at most 0.5 % effective hashrate
+#define AO_TRIM_UP_ERROR_PCT 1.5f              // try more voltage above this error rate
+#define AO_TRIM_UP_MIN_GAIN 0.01f              // ... and keep it only with 1 % more effective hashrate
+#define AO_BLOCK_TRIM_US SEC(12 * 3600)        // a failed trim probe: 12 h
+#define AO_TRIM_UNKNOWN INT16_MIN
 #define AO_RETRY_ERROR_PCT 1.5f                // probe missed with this error rate: retry +25 mV
 #define AO_RETRY_MV 25
 #define AO_BLOCK_FAILED_H 6                    // failed probe: 6 h,
@@ -109,10 +127,17 @@ static const TuneStep GAMMA_STEPS[] = {
     {525, 1150}, {600, 1200}, {625, 1200}, {690, 1200}, {725, 1250}, {750, 1250}, {800, 1250}, {850, 1300},
 };
 
+typedef enum {
+    PROBE_STEP = 0, // next frequency step
+    PROBE_TRIM_DOWN, // same step, 25 mV less
+    PROBE_TRIM_UP,   // same step, 25 mV more
+} ProbeKind;
+
 typedef struct {
     bool active;
     bool probing;
     bool retried;
+    ProbeKind probe_kind;
     uint16_t last_mhz;
     uint16_t last_mv;
     uint16_t prev_mhz;
@@ -133,7 +158,13 @@ typedef struct {
     float supply_a_max;
     int64_t blocked_until_us[AO_MAX_STEPS];
     uint8_t fails[AO_MAX_STEPS];
+    int64_t trim_down_blocked_until_us[AO_MAX_STEPS];
+    int64_t trim_up_blocked_until_us[AO_MAX_STEPS];
 } AutoOptimizeState;
+
+// learned voltage offset per step in mV (AO_TRIM_UNKNOWN = not learned yet), NVS "autoopt_trim"
+static int16_t trim_mv[AO_MAX_STEPS];
+static bool trims_loaded;
 
 static AutoOptimizeState ao;
 static char ao_status[64] = "unsupported";
@@ -262,8 +293,11 @@ static float chip_temp(GlobalState * g)
     return pm->chip_temp2_avg > pm->chip_temp_avg ? pm->chip_temp2_avg : pm->chip_temp_avg;
 }
 
-// Saves the next lower step (voltage never raised), below the lowest step the next
-// lower entry of the chip's frequency list. False if there is nothing lower.
+static uint16_t step_mv(const TuneStep * steps, int n, int idx);
+
+// Saves the next lower step (voltage never raised; with autotune on its learned voltage),
+// below the lowest step the next lower entry of the chip's frequency list. False if there
+// is nothing lower.
 static bool lower_step(GlobalState * g, uint16_t * new_mhz, uint16_t * new_mv)
 {
     int n;
@@ -273,8 +307,9 @@ static bool lower_step(GlobalState * g, uint16_t * new_mhz, uint16_t * new_mv)
 
     for (int i = n - 1; i >= 0; i--) {
         if (steps[i].mhz < mhz) {
+            uint16_t target = nvs_config_get_bool(NVS_CONFIG_AUTO_OPTIMIZE) ? step_mv(steps, n, i) : steps[i].mv;
             *new_mhz = steps[i].mhz;
-            *new_mv = steps[i].mv < mv ? steps[i].mv : mv;
+            *new_mv = target < mv ? target : mv;
             save_setting(*new_mhz, *new_mv);
             return true;
         }
@@ -397,6 +432,85 @@ static int step_index(const TuneStep * steps, int n, uint16_t mhz)
     return idx;
 }
 
+static void load_trims(void)
+{
+    for (int i = 0; i < AO_MAX_STEPS; i++) {
+        trim_mv[i] = AO_TRIM_UNKNOWN;
+    }
+    char * stored = nvs_config_get_string(NVS_CONFIG_AUTO_OPTIMIZE_TRIM);
+    // "0,-25,?,25,..." one entry per step, "?" = not learned
+    const char * p = stored;
+    for (int i = 0; p && *p && i < AO_MAX_STEPS; i++) {
+        if (*p != '?') {
+            int v = atoi(p);
+            if (v >= -AO_TRIM_MAX_MV && v <= AO_TRIM_MAX_MV) {
+                trim_mv[i] = (int16_t) v;
+            }
+        }
+        p = strchr(p, ',');
+        if (p) {
+            p++;
+        }
+    }
+    free(stored);
+    trims_loaded = true;
+}
+
+static void save_trims(int n)
+{
+    char buf[AO_MAX_STEPS * 5 + 1];
+    size_t len = 0;
+    buf[0] = '\0';
+    for (int i = 0; i < n && i < AO_MAX_STEPS; i++) {
+        int w = trim_mv[i] == AO_TRIM_UNKNOWN ? snprintf(buf + len, sizeof(buf) - len, "%s?", i ? "," : "")
+                                              : snprintf(buf + len, sizeof(buf) - len, "%s%d", i ? "," : "", trim_mv[i]);
+        if (w < 0 || (size_t) w >= sizeof(buf) - len) {
+            break;
+        }
+        len += (size_t) w;
+    }
+    nvs_config_set_string(NVS_CONFIG_AUTO_OPTIMIZE_TRIM, buf);
+}
+
+// Voltage for a step: its measured voltage plus the learned offset, or for a step not
+// learned yet the offset learned on the step below (a chip that needs less or more voltage
+// tends to on the next step too). Kept within +-AO_TRIM_MAX_MV and the table's range.
+static uint16_t step_mv(const TuneStep * steps, int n, int idx)
+{
+    if (idx < 0 || idx >= n) {
+        return 0;
+    }
+    if (!trims_loaded) {
+        load_trims();
+    }
+    int trim = trim_mv[idx];
+    for (int i = idx - 1; trim == AO_TRIM_UNKNOWN && i >= 0; i--) {
+        trim = trim_mv[i];
+    }
+    if (trim == AO_TRIM_UNKNOWN) {
+        trim = 0;
+    }
+    int mv = steps[idx].mv + trim;
+    int max_mv = steps[n - 1].mv;
+    if (mv > max_mv) {
+        mv = max_mv;
+    }
+    return (uint16_t) mv;
+}
+
+static void learn_trim(const TuneStep * steps, int n, int idx, uint16_t mv)
+{
+    if (idx < 0 || idx >= n || idx >= AO_MAX_STEPS) {
+        return;
+    }
+    int trim = (int) mv - (int) steps[idx].mv;
+    if (trim < -AO_TRIM_MAX_MV || trim > AO_TRIM_MAX_MV || trim_mv[idx] == trim) {
+        return;
+    }
+    trim_mv[idx] = (int16_t) trim;
+    save_trims(n);
+}
+
 static void ao_set(uint16_t mhz, uint16_t mv)
 {
     save_setting(mhz, mv);
@@ -441,6 +555,46 @@ static int ao_fail(int idx, int64_t now)
     }
     ao_block(idx, now, SEC(3600LL * hours));
     return hours;
+}
+
+// Voltage fine-tuning on the current step at the end of a watching window: with many chip
+// errors try 25 mV more (only with headroom), with almost none try 25 mV less (saves power,
+// supply current and regulator heat, which can make room for the next step). True if a
+// probe started.
+static bool ao_try_trim(const TuneStep * steps, int n, int idx, uint16_t mhz, uint16_t mv, bool room, bool filled,
+                        int64_t now)
+{
+    if (idx < 0 || idx >= AO_MAX_STEPS || !filled || ao.hash_samples == 0) {
+        return false;
+    }
+    float err = (float) (ao.err_sum / ao.hash_samples);
+    int trim = (int) mv - (int) steps[idx].mv;
+    int max_mv = steps[n - 1].mv;
+    ProbeKind kind;
+    uint16_t new_mv;
+    if (err > AO_TRIM_UP_ERROR_PCT && room && trim + AO_TRIM_MV <= AO_TRIM_MAX_MV && mv + AO_TRIM_MV <= max_mv &&
+        now >= ao.trim_up_blocked_until_us[idx]) {
+        kind = PROBE_TRIM_UP;
+        new_mv = mv + AO_TRIM_MV;
+    } else if (err < AO_TRIM_DOWN_ERROR_PCT && trim - AO_TRIM_MV >= -AO_TRIM_MAX_MV &&
+               now >= ao.trim_down_blocked_until_us[idx]) {
+        kind = PROBE_TRIM_DOWN;
+        new_mv = mv - AO_TRIM_MV;
+    } else {
+        return false;
+    }
+    ao.baseline = (float) (ao.hash_sum / ao.hash_samples);
+    ao.prev_mhz = mhz;
+    ao.prev_mv = mv;
+    ao.probe_idx = idx;
+    ao.probe_kind = kind;
+    ao.probing = true;
+    ao.retried = true; // no extra voltage retry for a voltage probe
+    ESP_LOGI(TAG, "autotune: trying %u MHz / %u mV (%+d mV; errors %.2f %%, now %.0f GH/s effective)", mhz, new_mv,
+             (int) new_mv - (int) mv, err, ao.baseline);
+    ao_set(mhz, new_mv);
+    ao_restart_window(now, true);
+    return true;
 }
 
 static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
@@ -553,7 +707,12 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
     unsigned minutes = (unsigned) ((now - ao.phase_start_us) / SEC(60));
 
     if (ao.probing) {
-        set_status("trying %u/%u (%u of %d min)", mhz, mv, minutes, (int) (AO_PROBE_US / SEC(60)));
+        int dmv = (int) mv - (int) ao.prev_mv;
+        if (ao.probe_kind == PROBE_STEP) {
+            set_status("trying %u/%u (%u of %d min)", mhz, mv, minutes, (int) (AO_PROBE_US / SEC(60)));
+        } else {
+            set_status("trying %u/%u (%+d mV, %u of %d min)", mhz, mv, dmv, minutes, (int) (AO_PROBE_US / SEC(60)));
+        }
         if (now - ao.phase_start_us < AO_PROBE_US) {
             return;
         }
@@ -574,10 +733,39 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
         bool limits_ok = current_ok && temp_ok && supply_ok;
         uint16_t max_mv = steps[n - 1].mv;
 
+        if (ao.probe_kind != PROBE_STEP) {
+            // voltage fine-tuning on the same step
+            bool down = ao.probe_kind == PROBE_TRIM_DOWN;
+            bool keep = limits_ok && (down ? (err < AO_TRIM_DOWN_KEEP_ERROR_PCT &&
+                                               mean >= ao.baseline * (1.0f - AO_TRIM_DOWN_MAX_LOSS))
+                                            : mean >= ao.baseline * (1.0f + AO_TRIM_UP_MIN_GAIN));
+            if (keep) {
+                learn_trim(steps, n, ao.probe_idx, mv);
+                ESP_LOGI(TAG,
+                         "autotune: keeping %u MHz / %u mV (%+d mV): %.0f GH/s effective (before %.0f), errors %.2f %%, "
+                         "power max %.1f W, supply %.2f of %.0f A, vr max %.0f C",
+                         mhz, mv, dmv, mean, ao.baseline, err, ao.power_max, ao.supply_a_max, psu_a, ao.vr_max);
+            } else {
+                if (ao.probe_idx >= 0 && ao.probe_idx < AO_MAX_STEPS) {
+                    int64_t * blocked = down ? ao.trim_down_blocked_until_us : ao.trim_up_blocked_until_us;
+                    blocked[ao.probe_idx] = now + AO_BLOCK_TRIM_US;
+                }
+                ESP_LOGI(TAG,
+                         "autotune: back to %u MHz / %u mV: %u mV gave %.0f GH/s effective (before %.0f), errors %.2f %% "
+                         "- not trying %s voltage on this step for 12 h",
+                         ao.prev_mhz, ao.prev_mv, mv, mean, ao.baseline, err, down ? "a lower" : "a higher");
+                ao_set(ao.prev_mhz, ao.prev_mv);
+            }
+            ao.probing = false;
+            ao_restart_window(now, true);
+            return;
+        }
+
         if (mean >= need && limits_ok) {
             if (ao.probe_idx >= 0 && ao.probe_idx < AO_MAX_STEPS) {
                 ao.fails[ao.probe_idx] = 0;
             }
+            learn_trim(steps, n, ao.probe_idx, mv);
             ESP_LOGI(TAG,
                      "autotune: keeping %u MHz / %u mV: %.0f GH/s effective (before %.0f), errors %.2f %%, "
                      "iout max %.2f A, chip max %.1f C, vr max %.0f C, vin min %.2f V, supply %.2f of %.0f A",
@@ -618,7 +806,8 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
         int lower = steps[idx].mhz == mhz ? idx - 1 : idx;
         if (lower >= 0) {
             int hours = steps[idx].mhz == mhz ? ao_fail(idx, now) : 0;
-            uint16_t lmv = steps[lower].mv < mv ? steps[lower].mv : mv;
+            uint16_t lower_mv = step_mv(steps, n, lower);
+            uint16_t lmv = lower_mv < mv ? lower_mv : mv;
             ESP_LOGW(TAG, "autotune: %u MHz / %u mV draws %.2f A from the %.0f A power supply, back to %u MHz / %u mV "
                      "(not trying %u MHz for %d h)", mhz, mv, ao.supply_a_max, psu_a, steps[lower].mhz, lmv, mhz, hours);
             ao_set(steps[lower].mhz, lmv);
@@ -627,25 +816,33 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
         }
     }
 
-    if (next >= n) {
-        set_status("%u/%u: highest step", mhz, mv);
-        if (now - ao.phase_start_us >= AO_STABLE_US) {
-            ao_restart_window(now, false);
-        }
-        return;
-    }
-    set_status("%u/%u: watching (%u of %d min)", mhz, mv, minutes, (int) (AO_STABLE_US / SEC(60)));
-    if (now - ao.phase_start_us < AO_STABLE_US) {
-        return;
-    }
-
+    bool window_done = now - ao.phase_start_us >= AO_STABLE_US;
     bool room = filled && (guard_a <= 0.0f || ao.iout_max <= guard_a - AO_UP_CURRENT_MARGIN_A) &&
                 ao.temp_max <= AO_UP_CHIP_C && ao.vr_max <= AO_UP_VR_C &&
                 (nominal_v <= 0.0f || ao.vin_min >= nominal_v * AO_UP_VIN_FACTOR) &&
                 (max_power <= 0.0f || ao.power_max <= max_power - AO_UP_POWER_MARGIN_W) &&
                 (psu_a <= 0.0f || ao.supply_a_max <= psu_a - AO_UP_PSU_MARGIN_A);
+    // voltage fine-tuning only on a measured step (not on a setting made by hand in between)
+    int exact = (idx >= 0 && steps[idx].mhz == mhz) ? idx : -1;
+
+    if (next >= n) {
+        set_status("%u/%u: highest step", mhz, mv);
+        if (window_done && !ao_try_trim(steps, n, exact, mhz, mv, room, filled, now)) {
+            ao_restart_window(now, false);
+        }
+        return;
+    }
+    set_status("%u/%u: watching (%u of %d min)", mhz, mv, minutes, (int) (AO_STABLE_US / SEC(60)));
+    if (!window_done) {
+        return;
+    }
+
     bool blocked = now < ao.blocked_until_us[next];
     if (blocked || !room) {
+        // the next step is not possible now: maybe the voltage of this one can be better
+        if (ao_try_trim(steps, n, exact, mhz, mv, room, filled, now)) {
+            return;
+        }
         ESP_LOGI(TAG,
                  "autotune: staying at %u MHz / %u mV (%s; iout max %.2f A, chip max %.1f C, vr max %.1f C, "
                  "vin min %.2f V, power max %.1f W, supply %.2f of %.0f A)",
@@ -655,15 +852,17 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
         return;
     }
 
+    uint16_t next_mv = step_mv(steps, n, next);
     ao.baseline = (float) (ao.hash_sum / ao.hash_samples);
     ao.prev_mhz = mhz;
     ao.prev_mv = mv;
     ao.probe_idx = next;
+    ao.probe_kind = PROBE_STEP;
     ao.probing = true;
     ao.retried = false;
     ESP_LOGI(TAG, "autotune: trying %u MHz / %u mV (now %.0f GH/s effective, iout max %.2f A, chip max %.1f C)",
-             steps[next].mhz, steps[next].mv, ao.baseline, ao.iout_max, ao.temp_max);
-    ao_set(steps[next].mhz, steps[next].mv);
+             steps[next].mhz, next_mv, ao.baseline, ao.iout_max, ao.temp_max);
+    ao_set(steps[next].mhz, next_mv);
     ao_restart_window(now, true);
 }
 

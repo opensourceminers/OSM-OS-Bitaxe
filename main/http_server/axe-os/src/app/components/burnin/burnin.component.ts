@@ -6,29 +6,26 @@ import { SystemApiService } from 'src/app/services/system.service';
 import { getHttpErrorMessage } from 'src/app/utils/error-handler';
 import { OsmBurninAssessment, OsmBurninCheck, OsmBurninStatus } from 'src/app/generated/models';
 
-// OSM: shop test mode (burn-in), firmware side in main/osm_burnin.c.
-// The page is English like the rest of AxeOS; the printable report is German and English.
+// OSM: shop test mode (burn-in), firmware side in main/osm_burnin.c. English like the rest of AxeOS.
 
-type Bilingual = { de: string; en: string };
-
-const CHECK_LABELS: Record<OsmBurninCheck['id'], Bilingual> = {
-  hashrate: { de: 'Hashrate (gezählt) zur erwarteten', en: 'Hashrate (counted) vs. expected' },
-  errors: { de: 'Fehlerrate des Chips', en: 'Chip error rate' },
-  chip: { de: 'Chiptemperatur max.', en: 'Chip temperature max.' },
-  regulator: { de: 'Spannungsregler max.', en: 'Voltage regulator max.' },
-  fan: { de: 'Lüfter (kleinste Drehzahl)', en: 'Fan (lowest speed)' },
-  supply: { de: 'Eingangsspannung min. zur Nennspannung', en: 'Input voltage min. vs. nominal' },
-  shares: { de: 'Abgelehnte Shares', en: 'Rejected shares' },
-  stability: { de: 'Stabilität (Eingriffe der Wächter)', en: 'Stability (guard interventions)' },
+const CHECK_LABELS: Record<OsmBurninCheck['id'], string> = {
+  hashrate: 'Hashrate (counted) vs. expected',
+  errors: 'Chip error rate',
+  chip: 'Chip temperature max.',
+  regulator: 'Voltage regulator max.',
+  fan: 'Fan (lowest speed)',
+  supply: 'Input voltage min. vs. nominal',
+  shares: 'Rejected shares',
+  stability: 'Stability (guard interventions)',
 };
 
-const RESULT_LABELS: Record<string, Bilingual> = {
-  pass: { de: 'Bestanden', en: 'Pass' },
-  warning: { de: 'Hinweis', en: 'Warning' },
-  fail: { de: 'Nicht bestanden', en: 'Fail' },
-  aborted: { de: 'Abgebrochen', en: 'Aborted' },
-  interrupted: { de: 'Unterbrochen (Neustart)', en: 'Interrupted (restart)' },
-  none: { de: 'Noch keine Werte', en: 'No values yet' },
+const RESULT_LABELS: Record<string, string> = {
+  pass: 'Pass',
+  warning: 'Warning',
+  fail: 'Fail',
+  aborted: 'Aborted',
+  interrupted: 'Interrupted (restart)',
+  none: 'No values yet',
 };
 
 @Component({
@@ -162,12 +159,12 @@ export class BurninComponent implements OnInit, OnDestroy {
     return !!a && (a.elapsedSeconds ?? 0) < (this.status?.settleSeconds ?? 180);
   }
 
-  checkLabel(id: OsmBurninCheck['id']): Bilingual {
-    return CHECK_LABELS[id] ?? { de: id, en: id };
+  checkLabel(id: OsmBurninCheck['id']): string {
+    return CHECK_LABELS[id] ?? id;
   }
 
-  resultLabel(result?: string): Bilingual {
-    return RESULT_LABELS[result ?? 'none'] ?? { de: result ?? '', en: result ?? '' };
+  resultLabel(result?: string): string {
+    return RESULT_LABELS[result ?? 'none'] ?? result ?? '';
   }
 
   resultClass(result?: string): string {

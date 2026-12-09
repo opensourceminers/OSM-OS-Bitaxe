@@ -43,7 +43,7 @@
       </div>
       @if (autoOptimizeSupported) {
         <div class="flex flex-col md:flex-row md:items-start mb-4 gap-2">
-          <label for="autoOptimize" class="w-full md:w-2/12 font-medium cursor-pointer select-none">Auto-Optimize</label>
+          <label for="autoOptimize" class="w-full md:w-2/12 font-medium cursor-pointer select-none">Autotune</label>
           <div class="w-full md:w-10/12">
             <div class="flex items-center">
               <app-checkbox name="autoOptimize" formControlName="autoOptimize" inputId="autoOptimize" [binary]="true"></app-checkbox>
@@ -52,7 +52,7 @@
               Finds the highest frequency/voltage step this device holds in its place: after 20 minutes with
               headroom (chip at most 65 °C, current, power supply) it tries the next step for 13 minutes and keeps it
               only if the real hashrate (minus the chip's errors) goes up. Steps down on its own when it gets warmer.
-              Frequency and voltage are set automatically while this is on.
+              Frequency and voltage are set automatically while Autotune is on.
             </small>
             @if (form.controls['autoOptimize'].value && autoOptimizeStatus && autoOptimizeStatus !== 'off') {
               <small class="block mt-1 font-medium">Status: {{ autoOptimizeStatus }}</small>
@@ -69,7 +69,7 @@
                 [options]="powerSupplyOptions">
               </app-dropdown>
               <small class="block mt-1 text-secondary">
-                Auto-Optimize stays within this rating (estimated from the power shown on the dashboard).
+                Autotune stays within this rating (estimated from the power shown on the dashboard).
                 With the usual 6 A supply a Gamma with a large cooler stops at about 800 MHz.
               </small>
             </div>

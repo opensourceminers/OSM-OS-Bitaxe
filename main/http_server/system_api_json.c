@@ -224,7 +224,7 @@ static void system_api_add_config(cJSON *root, GlobalState *g) {
     // User Preferences
     cJSON_AddNumberToObject(root, "useCustomWWW", nvs_config_get_bool(NVS_CONFIG_USE_CUSTOM_WWW) ? 1 : 0);
     cJSON_AddNumberToObject(root, "overclockEnabled", nvs_config_get_bool(NVS_CONFIG_OVERCLOCK_ENABLED) ? 1 : 0);
-    // OSM auto-optimizer (osm_tuner.c)
+    // OSM autotune (osm_tuner.c)
     cJSON_AddNumberToObject(root, "autoOptimize", nvs_config_get_bool(NVS_CONFIG_AUTO_OPTIMIZE) ? 1 : 0);
     cJSON_AddNumberToObject(root, "autoOptimizeSupported", OSM_TUNER_supported(g) ? 1 : 0);
     char ao_status[64];

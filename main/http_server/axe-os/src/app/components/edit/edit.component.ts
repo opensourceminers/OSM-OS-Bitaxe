@@ -43,7 +43,7 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
   public savedChanges: boolean = false;
   public settingsUnlocked: boolean = false;
 
-  // OSM auto-optimizer (osm_tuner.c)
+  // OSM autotune (osm_tuner.c)
   public autoOptimizeSupported: boolean = false;
   public autoOptimizeStatus: string = '';
   public powerSupplyOptions: SelectOption[] = [];
@@ -224,7 +224,7 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
           takeUntil(this.destroy$)
         ).subscribe(() => this.updateSelectOptions());
 
-      // Local device: follow the auto-optimizer live (status, and the step it runs while on)
+      // Local device: follow the autotune live (status, and the step it runs while on)
       if (!deviceUri) {
         this.liveDataService.info$.pipe(
           takeUntil(this.destroy$)
@@ -241,7 +241,7 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
         });
       }
 
-      // The auto-optimizer sets frequency and voltage itself
+      // The autotune sets frequency and voltage itself
       this.form.controls['autoOptimize'].valueChanges.pipe(
         startWith(this.form.controls['autoOptimize'].value),
         takeUntil(this.destroy$)
@@ -303,7 +303,7 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
       delete form.stratumPassword;
     }
 
-    // With the auto-optimizer on, do not overwrite the step it is running
+    // With the autotune on, do not overwrite the step it is running
     if (form.autoOptimize && this.autoOptimizeSupported) {
       delete form.frequency;
       delete form.coreVoltage;

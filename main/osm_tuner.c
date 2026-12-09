@@ -1,4 +1,4 @@
-// OSM: guards and auto-optimizer, ported from the Nerdaxe Gaia (OSM-OS-Nerdaxe,
+// OSM: guards and autotune, ported from the Nerdaxe Gaia (OSM-OS-Nerdaxe,
 // power_management_task.cpp) and adapted to the Bitaxe.
 //
 // Guards (always on for supported boards):
@@ -14,7 +14,7 @@
 // Fan: on supported boards the fan PID also holds the regulator at the fan target + 20 C
 // (a large cooler keeps the chip cold while the regulator overheats at minimum fan).
 //
-// Auto-optimizer (setting "autoopt", off by default): after 20 min with headroom
+// Autotune (setting "autoopt", off by default): after 20 min with headroom
 // (chip <= 65 C, regulator <= 85 C, current, input voltage, power supply) it tries the next
 // measured step for 13 min and keeps it only if the effective hashrate rose and the
 // limits kept their distance (chip <= 67 C, regulator <= 90 C, ...). Effective
@@ -69,7 +69,7 @@ static const char * TAG = "osm_tuner";
 // fan
 #define FAN_VR_OFFSET_C 20.0f                  // regulator held at the fan target + 20 C
 
-// auto-optimizer
+// autotune
 #define AO_SETTLE_US SEC(3 * 60)               // ignore the first minutes after a change
 #define AO_STABLE_US SEC(20 * 60)              // time at a setting before trying the next step
 #define AO_PROBE_US SEC(13 * 60)               // settle + 10 min measuring on a new step
@@ -440,7 +440,7 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
 
     if (!steps || n == 0 || !nvs_config_get_bool(NVS_CONFIG_AUTO_OPTIMIZE)) {
         if (ao.active) {
-            ESP_LOGI(TAG, "auto-optimize: off, staying at %u MHz / %u mV", current_mhz(), current_mv());
+            ESP_LOGI(TAG, "autotune: off, staying at %u MHz / %u mV", current_mhz(), current_mv());
         }
         ao.active = false;
         guard_stepped = false;
@@ -474,9 +474,9 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
                 }
             }
             nvs_config_set_u16(NVS_CONFIG_AUTO_OPTIMIZE_TRIP, 0);
-            ESP_LOGW(TAG, "auto-optimize: regulator shut down at %u MHz before the restart, not trying it for 24 h", tripped);
+            ESP_LOGW(TAG, "autotune: regulator shut down at %u MHz before the restart, not trying it for 24 h", tripped);
         }
-        ESP_LOGI(TAG, "auto-optimize: on at %u MHz / %u mV", mhz, mv);
+        ESP_LOGI(TAG, "autotune: on at %u MHz / %u mV", mhz, mv);
         ao_restart_window(now, true);
         return;
     }
@@ -494,12 +494,12 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
             } else {
                 ao_block(left, now, AO_BLOCK_GUARD_US);
             }
-            ESP_LOGW(TAG, "auto-optimize: stepped down from %u MHz by a guard, not trying it for %d h", ao.last_mhz, hours);
+            ESP_LOGW(TAG, "autotune: stepped down from %u MHz by a guard, not trying it for %d h", ao.last_mhz, hours);
         } else {
-            ESP_LOGI(TAG, "auto-optimize: setting changed to %u MHz / %u mV", mhz, mv);
+            ESP_LOGI(TAG, "autotune: setting changed to %u MHz / %u mV", mhz, mv);
             if (ao.probing) {
                 // a probe interrupted by hand does not count as failed
-                ESP_LOGI(TAG, "auto-optimize: probe of %u MHz interrupted", ao.last_mhz);
+                ESP_LOGI(TAG, "autotune: probe of %u MHz interrupted", ao.last_mhz);
             }
         }
         ao.probing = false;
@@ -569,14 +569,14 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
                 ao.fails[ao.probe_idx] = 0;
             }
             ESP_LOGI(TAG,
-                     "auto-optimize: keeping %u MHz / %u mV: %.0f GH/s effective (before %.0f), errors %.2f %%, "
+                     "autotune: keeping %u MHz / %u mV: %.0f GH/s effective (before %.0f), errors %.2f %%, "
                      "iout max %.2f A, chip max %.1f C, vr max %.0f C, vin min %.2f V, supply %.2f of %.0f A",
                      mhz, mv, mean, ao.baseline, err, ao.iout_max, ao.temp_max, ao.vr_max, ao.vin_min, ao.supply_a_max,
                      psu_a);
         } else if (limits_ok && !ao.retried && err > AO_RETRY_ERROR_PCT && mv + AO_RETRY_MV <= max_mv) {
             // missed only because the chip makes too many errors at this voltage
             ESP_LOGI(TAG,
-                     "auto-optimize: %u MHz / %u mV gave %.0f GH/s effective (needed %.0f) with %.2f %% errors, "
+                     "autotune: %u MHz / %u mV gave %.0f GH/s effective (needed %.0f) with %.2f %% errors, "
                      "trying %u mV",
                      mhz, mv, mean, need, err, mv + AO_RETRY_MV);
             ao.retried = true;
@@ -586,7 +586,7 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
         } else {
             int hours = ao_fail(ao.probe_idx, now);
             ESP_LOGW(TAG,
-                     "auto-optimize: back to %u MHz / %u mV: %.0f GH/s effective (needed %.0f), errors %.2f %%, "
+                     "autotune: back to %u MHz / %u mV: %.0f GH/s effective (needed %.0f), errors %.2f %%, "
                      "iout max %.2f A, chip max %.1f C, vr max %.0f C, vin min %.2f V, supply %.2f of %.0f A - not trying "
                      "%u MHz for %d h",
                      ao.prev_mhz, ao.prev_mv, mean, need, err, ao.iout_max, ao.temp_max, ao.vr_max, ao.vin_min,
@@ -609,7 +609,7 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
         if (lower >= 0) {
             int hours = steps[idx].mhz == mhz ? ao_fail(idx, now) : 0;
             uint16_t lmv = steps[lower].mv < mv ? steps[lower].mv : mv;
-            ESP_LOGW(TAG, "auto-optimize: %u MHz / %u mV draws %.2f A from the %.0f A power supply, back to %u MHz / %u mV "
+            ESP_LOGW(TAG, "autotune: %u MHz / %u mV draws %.2f A from the %.0f A power supply, back to %u MHz / %u mV "
                      "(not trying %u MHz for %d h)", mhz, mv, ao.supply_a_max, psu_a, steps[lower].mhz, lmv, mhz, hours);
             ao_set(steps[lower].mhz, lmv);
             ao_restart_window(now, true);
@@ -637,7 +637,7 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
     bool blocked = now < ao.blocked_until_us[next];
     if (blocked || !room) {
         ESP_LOGI(TAG,
-                 "auto-optimize: staying at %u MHz / %u mV (%s; iout max %.2f A, chip max %.1f C, vr max %.1f C, "
+                 "autotune: staying at %u MHz / %u mV (%s; iout max %.2f A, chip max %.1f C, vr max %.1f C, "
                  "vin min %.2f V, power max %.1f W, supply %.2f of %.0f A)",
                  mhz, mv, blocked ? "next step on hold" : (filled ? "no headroom" : "no hashrate"), ao.iout_max,
                  ao.temp_max, ao.vr_max, ao.vin_min, ao.power_max, ao.supply_a_max, psu_a);
@@ -651,7 +651,7 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
     ao.probe_idx = next;
     ao.probing = true;
     ao.retried = false;
-    ESP_LOGI(TAG, "auto-optimize: trying %u MHz / %u mV (now %.0f GH/s effective, iout max %.2f A, chip max %.1f C)",
+    ESP_LOGI(TAG, "autotune: trying %u MHz / %u mV (now %.0f GH/s effective, iout max %.2f A, chip max %.1f C)",
              steps[next].mhz, steps[next].mv, ao.baseline, ao.iout_max, ao.temp_max);
     ao_set(steps[next].mhz, steps[next].mv);
     ao_restart_window(now, true);

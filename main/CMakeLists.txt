@@ -29,6 +29,7 @@ SRCS
     "device_config.c"
     "setup_ble.c"
     "task_monitor.c"
+    "osm_tuner.c"
     "./http_server/http_server.c"
     "./http_server/websocket.c"
     "./http_server/websocket_log.c"

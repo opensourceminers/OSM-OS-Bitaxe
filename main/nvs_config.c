@@ -130,6 +130,10 @@ static Settings settings[NVS_CONFIG_COUNT] = {
     [NVS_CONFIG_TPS546_SYNC_CONFIG]                    = {.nvs_key_name = "tps546_sync",    .type = TYPE_U16},
     [NVS_CONFIG_TPS546_FREQUENCY]                      = {.nvs_key_name = "tps546_freq",    .type = TYPE_U16},
     [NVS_CONFIG_NOMINAL_VOLTAGE]                       = {.nvs_key_name = "nominal_voltage", .type = TYPE_U16},
+
+    // OSM auto-optimizer (osm_tuner.c): off by default; the step on which the regulator shut down before a restart
+    [NVS_CONFIG_AUTO_OPTIMIZE]                         = {.nvs_key_name = "autoopt",         .type = TYPE_BOOL,                                                                         .rest_name = "autoOptimize",                       .min = 0,  .max = 1},
+    [NVS_CONFIG_AUTO_OPTIMIZE_TRIP]                    = {.nvs_key_name = "autoopt_trip",    .type = TYPE_U16},
 };
 
 Settings *nvs_config_get_settings(NvsConfigKey key)

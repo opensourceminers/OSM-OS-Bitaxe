@@ -19,6 +19,7 @@
 #include "statistics_task.h"
 #include "stratum_v2_task.h"
 #include "asic.h"
+#include "osm_tuner.h"
 
 
 static const char *get_reset_reason_str(esp_reset_reason_t reason)
@@ -223,6 +224,12 @@ static void system_api_add_config(cJSON *root, GlobalState *g) {
     // User Preferences
     cJSON_AddNumberToObject(root, "useCustomWWW", nvs_config_get_bool(NVS_CONFIG_USE_CUSTOM_WWW) ? 1 : 0);
     cJSON_AddNumberToObject(root, "overclockEnabled", nvs_config_get_bool(NVS_CONFIG_OVERCLOCK_ENABLED) ? 1 : 0);
+    // OSM auto-optimizer (osm_tuner.c)
+    cJSON_AddNumberToObject(root, "autoOptimize", nvs_config_get_bool(NVS_CONFIG_AUTO_OPTIMIZE) ? 1 : 0);
+    cJSON_AddNumberToObject(root, "autoOptimizeSupported", OSM_TUNER_supported(g) ? 1 : 0);
+    char ao_status[64];
+    OSM_TUNER_get_status(ao_status, sizeof(ao_status));
+    cJSON_AddStringToObject(root, "autoOptimizeStatus", ao_status);
     char *disp_name = nvs_config_get_string(NVS_CONFIG_DISPLAY);
     cJSON_AddStringToObject(root, "display", disp_name ? disp_name : "");
     free(disp_name);

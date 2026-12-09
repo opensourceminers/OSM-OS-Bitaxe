@@ -43,6 +43,10 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
   public savedChanges: boolean = false;
   public settingsUnlocked: boolean = false;
 
+  // OSM auto-optimizer (osm_tuner.c)
+  public autoOptimizeSupported: boolean = false;
+  public autoOptimizeStatus: string = '';
+
   @Input() uri = '';
 
   // Store frequency and voltage options from API
@@ -161,6 +165,8 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
       this.defaultVoltage = asic.defaultVoltage;
       this.voltageOptions = asic.voltageOptions;
       this.statsLimit = info.statsLimit || 720;
+      this.autoOptimizeSupported = info.autoOptimizeSupported === 1;
+      this.autoOptimizeStatus = info.autoOptimizeStatus || '';
 
       // Check if overclock is enabled in NVS
       if (info.overclockEnabled) {
@@ -182,6 +188,7 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
           ]],
           coreVoltage: [info.coreVoltage, [Validators.required]],
           frequency: [info.frequency, [Validators.required]],
+          autoOptimize: [info.autoOptimize == 1],
           autofanspeed: [info.autofanspeed == 1, [Validators.required]],
           minFanSpeed: [info.minFanSpeed, [Validators.required]],
           manualFanSpeed: [info.manualFanSpeed, [Validators.required]],
@@ -205,6 +212,20 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
         this.form.controls['coreVoltage'].valueChanges.pipe(
           takeUntil(this.destroy$)
         ).subscribe(() => this.updateSelectOptions());
+
+      // The auto-optimizer sets frequency and voltage itself
+      this.form.controls['autoOptimize'].valueChanges.pipe(
+        startWith(this.form.controls['autoOptimize'].value),
+        takeUntil(this.destroy$)
+      ).subscribe(autoOptimize => {
+        if (autoOptimize && this.autoOptimizeSupported) {
+          this.form.controls['frequency'].disable({ emitEvent: false });
+          this.form.controls['coreVoltage'].disable({ emitEvent: false });
+        } else {
+          this.form.controls['frequency'].enable({ emitEvent: false });
+          this.form.controls['coreVoltage'].enable({ emitEvent: false });
+        }
+      });
 
       this.form.controls['autofanspeed'].valueChanges.pipe(
         startWith(this.form.controls['autofanspeed'].value),
@@ -252,6 +273,15 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
 
     if (form.stratumPassword === '*****') {
       delete form.stratumPassword;
+    }
+
+    // With the auto-optimizer on, do not overwrite the step it is running
+    if (form.autoOptimize && this.autoOptimizeSupported) {
+      delete form.frequency;
+      delete form.coreVoltage;
+    }
+    if (!this.autoOptimizeSupported) {
+      delete form.autoOptimize;
     }
 
     const deviceUri = this.uri || '';
@@ -380,6 +410,7 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
       'displayTimeout',
       'coreVoltage',
       'frequency',
+      'autoOptimize',
       'autofanspeed',
       'minFanSpeed',
       'manualFanSpeed',

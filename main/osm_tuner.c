@@ -1,0 +1,597 @@
+// OSM: guards and auto-optimizer, ported from the Nerdaxe Gaia (OSM-OS-Nerdaxe,
+// power_management_task.cpp) and adapted to the Bitaxe.
+//
+// Guards (always on for supported boards):
+// - temperature: chip 10 s above 72 C (3 C below the 75 C overheat stop of
+//   power_management_task.c) -> one step down, saved. The overheat stop halts mining
+//   and saves -100 MHz / -100 mV; at e.g. 1100 mV the BM1370 delivers many errors.
+// - current: core current 6 s above the TPS546 fault limit - 2 A -> one step down,
+//   saved. At the fault limit the TPS546 shuts down without retry.
+// - regulator off: Vcore 4 s below 0.1 V while mining -> one step down, saved,
+//   restart (clears the TPS546 latch).
+//
+// Auto-optimizer (setting "autoopt", off by default): after 20 min with headroom
+// (chip <= 65 C, current, regulator temperature, input voltage, power) it tries the
+// next measured step for 13 min and keeps it only if the effective hashrate rose and
+// the limits kept their distance. Effective hashrate = hashrate counter x (1 - error
+// rate): the counter includes the chip's wrong results (up to 18 % at 1150 mV on a
+// Gamma, verified by counting nonces). A probe that misses only because of errors gets
+// one retry with 25 mV more. Failed steps are left alone for 6/12/24/48 h; the guards
+// step down along the same steps.
+
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "esp_log.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#include "global_state.h"
+#include "nvs_config.h"
+#include "osm_tuner.h"
+#include "TPS546.h"
+
+static const char * TAG = "osm_tuner";
+
+#define SEC(x) ((int64_t) (x) * 1000000LL)
+
+#define TICK_US SEC(2)
+
+// guards
+#define OVERHEAT_C 75.0f                       // THROTTLE_TEMP in power_management_task.c
+#define TEMP_GUARD_MARGIN_C 3.0f               // guard at 72 C
+#define TEMP_GUARD_SAMPLES 5                   // 10 s above the limit
+#define TEMP_GUARD_HOLDOFF_US SEC(120)         // the chip needs a minute or two to cool down
+#define CURRENT_GUARD_MARGIN_A 2.0f            // guard 2 A below the TPS546 fault limit
+#define CURRENT_GUARD_SAMPLES 3                // 6 s above the guard
+#define CURRENT_GUARD_HOLDOFF_US SEC(10)
+#define VR_OFF_SAMPLES 2                       // 4 s of collapsed Vcore = regulator latched off
+#define VR_OFF_MV 100.0f
+#define VR_OFF_START_DELAY_US SEC(30)          // after mining (re)started
+
+// auto-optimizer
+#define AO_SETTLE_US SEC(3 * 60)               // ignore the first minutes after a change
+#define AO_STABLE_US SEC(20 * 60)              // time at a setting before trying the next step
+#define AO_PROBE_US SEC(13 * 60)               // settle + 10 min measuring on a new step
+#define AO_MIN_FILL 0.8f                       // share of samples that need a hashrate reading
+#define AO_UP_CHIP_C 65.0f                     // try a step up only below this chip temperature
+#define AO_KEEP_CHIP_C 67.0f                   // keep a new step only below this
+#define AO_UP_VR_C 85.0f
+#define AO_UP_CURRENT_MARGIN_A 1.5f            // headroom to the current guard to try a step up
+#define AO_KEEP_CURRENT_MARGIN_A 0.5f
+#define AO_UP_VIN_FACTOR 0.97f                 // input voltage x nominal: 4.85 V at 5 V
+#define AO_KEEP_VIN_FACTOR 0.96f               // 4.80 V at 5 V (TPS546 switches off at 4.5 V)
+#define AO_UP_POWER_MARGIN_W 3.0f              // headroom to the family's max power
+#define AO_RETRY_ERROR_PCT 1.5f                // probe missed with this error rate: retry +25 mV
+#define AO_RETRY_MV 25
+#define AO_BLOCK_FAILED_H 6                    // failed probe: 6 h,
+#define AO_BLOCK_FAILED_MAX_SHIFT 3            // doubled after each further failure (12, 24, 48 h)
+#define AO_BLOCK_GUARD_US SEC(2 * 3600)        // a guard stepped down from it
+#define AO_BLOCK_TRIP_US SEC(24 * 3600)        // the regulator latched off on it
+#define AO_MAX_STEPS 12
+
+typedef struct {
+    uint16_t mhz;
+    uint16_t mv;
+} TuneStep;
+
+// Bitaxe Gamma 601, stock cooler, 5 boards measured 09.12.2026
+// (messungen/2026-12-09-bitaxe-gamma): 1150 mV gives up to 18 % errors, 690/1200 is the
+// best basic setting, 750/1250 and 800/1300 need good cooling, 1300 mV brings nothing at 750.
+static const TuneStep GAMMA_STEPS[] = {
+    {525, 1150}, {600, 1200}, {625, 1200}, {690, 1200}, {725, 1250}, {750, 1250}, {800, 1300},
+};
+
+typedef struct {
+    bool active;
+    bool probing;
+    bool retried;
+    uint16_t last_mhz;
+    uint16_t last_mv;
+    uint16_t prev_mhz;
+    uint16_t prev_mv;
+    int probe_idx;
+    float baseline;
+    int64_t phase_start_us;
+    int64_t settle_until_us;
+    uint32_t samples;
+    uint32_t hash_samples;
+    double hash_sum;
+    double err_sum;
+    float iout_max;
+    float temp_max;
+    float vr_max;
+    float vin_min;
+    float power_max;
+    int64_t blocked_until_us[AO_MAX_STEPS];
+    uint8_t fails[AO_MAX_STEPS];
+} AutoOptimizeState;
+
+static AutoOptimizeState ao;
+static char ao_status[64] = "unsupported";
+static portMUX_TYPE status_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static int64_t last_tick_us;
+static int64_t mining_since_us;
+static bool was_mining;
+static int temp_samples;
+static int current_samples;
+static int vr_off_samples;
+static int64_t last_temp_step_us;
+static int64_t last_current_step_us;
+
+static const TuneStep * board_steps(GlobalState * g, int * n)
+{
+    if (g->DEVICE_CONFIG.family.id == GAMMA && g->DEVICE_CONFIG.TPS546) {
+        *n = (int) (sizeof(GAMMA_STEPS) / sizeof(GAMMA_STEPS[0]));
+        if (*n > AO_MAX_STEPS) {
+            *n = AO_MAX_STEPS;
+        }
+        return GAMMA_STEPS;
+    }
+    *n = 0;
+    return NULL;
+}
+
+bool OSM_TUNER_supported(GlobalState * GLOBAL_STATE)
+{
+    int n;
+    return board_steps(GLOBAL_STATE, &n) != NULL && n > 0;
+}
+
+static void set_status(const char * fmt, ...) __attribute__((format(printf, 1, 2)));
+static void set_status(const char * fmt, ...)
+{
+    char buf[sizeof(ao_status)];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    taskENTER_CRITICAL(&status_mux);
+    memcpy(ao_status, buf, sizeof(ao_status));
+    taskEXIT_CRITICAL(&status_mux);
+}
+
+void OSM_TUNER_get_status(char * buf, size_t len)
+{
+    if (!buf || !len) {
+        return;
+    }
+    char copy[sizeof(ao_status)];
+    taskENTER_CRITICAL(&status_mux);
+    memcpy(copy, ao_status, sizeof(copy));
+    taskEXIT_CRITICAL(&status_mux);
+    snprintf(buf, len, "%s", copy);
+}
+
+static uint16_t current_mhz(void)
+{
+    return (uint16_t) lroundf(nvs_config_get_float(NVS_CONFIG_ASIC_FREQUENCY));
+}
+
+static uint16_t current_mv(void)
+{
+    return nvs_config_get_u16(NVS_CONFIG_ASIC_VOLTAGE);
+}
+
+// The power management loop applies both on its next pass (voltage first).
+static void save_setting(uint16_t mhz, uint16_t mv)
+{
+    nvs_config_set_u16(NVS_CONFIG_ASIC_VOLTAGE, mv);
+    nvs_config_set_float(NVS_CONFIG_ASIC_FREQUENCY, (float) mhz);
+}
+
+static float oc_fault_limit_a(GlobalState * g)
+{
+    if (nvs_config_has_key(NVS_CONFIG_TPS546_IOUT_OC_FAULT)) {
+        return nvs_config_get_float(NVS_CONFIG_TPS546_IOUT_OC_FAULT);
+    }
+    return g->DEVICE_CONFIG.family.tps546_config ? g->DEVICE_CONFIG.family.tps546_config->TPS546_INIT_IOUT_OC_FAULT_LIMIT
+                                                 : 0.0f;
+}
+
+static float current_guard_a(GlobalState * g)
+{
+    float fault = oc_fault_limit_a(g);
+    return fault > CURRENT_GUARD_MARGIN_A ? fault - CURRENT_GUARD_MARGIN_A : 0.0f;
+}
+
+static float chip_temp(GlobalState * g)
+{
+    PowerManagementModule * pm = &g->POWER_MANAGEMENT_MODULE;
+    return pm->chip_temp2_avg > pm->chip_temp_avg ? pm->chip_temp2_avg : pm->chip_temp_avg;
+}
+
+// Saves the next lower step (voltage never raised), below the lowest step the next
+// lower entry of the chip's frequency list. False if there is nothing lower.
+static bool lower_step(GlobalState * g)
+{
+    int n;
+    const TuneStep * steps = board_steps(g, &n);
+    uint16_t mhz = current_mhz();
+    uint16_t mv = current_mv();
+
+    for (int i = n - 1; i >= 0; i--) {
+        if (steps[i].mhz < mhz) {
+            save_setting(steps[i].mhz, steps[i].mv < mv ? steps[i].mv : mv);
+            return true;
+        }
+    }
+    uint16_t lower = 0;
+    const uint16_t * options = g->DEVICE_CONFIG.family.asic.frequency_options;
+    for (int i = 0; options && options[i]; i++) {
+        if (options[i] < mhz && options[i] > lower) {
+            lower = options[i];
+        }
+    }
+    if (!lower) {
+        return false;
+    }
+    save_setting(lower, mv);
+    return true;
+}
+
+static void check_temp_guard(GlobalState * g, int64_t now)
+{
+    float limit = OVERHEAT_C - TEMP_GUARD_MARGIN_C;
+    float chip = chip_temp(g);
+    if (chip <= limit) {
+        temp_samples = 0;
+        return;
+    }
+    if (++temp_samples < TEMP_GUARD_SAMPLES) {
+        return;
+    }
+    if (last_temp_step_us && now - last_temp_step_us < TEMP_GUARD_HOLDOFF_US) {
+        return;
+    }
+    last_temp_step_us = now;
+    temp_samples = 0;
+
+    uint16_t mhz = current_mhz(), mv = current_mv();
+    if (lower_step(g)) {
+        ESP_LOGW(TAG, "temp guard: chip %.1f C above %.1f C, %u MHz / %u mV -> %u MHz / %u mV (saved)", chip, limit, mhz,
+                 mv, current_mhz(), current_mv());
+    } else {
+        ESP_LOGW(TAG, "temp guard: chip %.1f C above %.1f C, already at the lowest frequency %u MHz", chip, limit, mhz);
+    }
+}
+
+static void check_current_guard(GlobalState * g, int64_t now)
+{
+    float guard = current_guard_a(g);
+    float iout = g->POWER_MANAGEMENT_MODULE.current / 1000.0f;
+    if (guard <= 0.0f || iout <= guard) {
+        current_samples = 0;
+        return;
+    }
+    if (++current_samples < CURRENT_GUARD_SAMPLES) {
+        return;
+    }
+    if (last_current_step_us && now - last_current_step_us < CURRENT_GUARD_HOLDOFF_US) {
+        return;
+    }
+    last_current_step_us = now;
+    current_samples = 0;
+
+    uint16_t mhz = current_mhz(), mv = current_mv();
+    if (lower_step(g)) {
+        ESP_LOGW(TAG, "current guard: iout %.2f A above %.1f A, %u MHz / %u mV -> %u MHz / %u mV (saved)", iout, guard,
+                 mhz, mv, current_mhz(), current_mv());
+    } else {
+        ESP_LOGW(TAG, "current guard: iout %.2f A above %.1f A, already at the lowest frequency %u MHz", iout, guard, mhz);
+    }
+}
+
+// The TPS546 shuts down at its over-current fault limit without retry: Vcore drops to
+// 0 V and the miner idles until a restart. Save a lower step and restart.
+static void check_vr_off(GlobalState * g, int64_t now)
+{
+    uint16_t mv = current_mv();
+    if (mv < 500 || now - mining_since_us < VR_OFF_START_DELAY_US ||
+        g->POWER_MANAGEMENT_MODULE.core_voltage >= VR_OFF_MV) {
+        vr_off_samples = 0;
+        return;
+    }
+    if (++vr_off_samples < VR_OFF_SAMPLES) {
+        return;
+    }
+    vr_off_samples = 0;
+    uint16_t mhz = current_mhz();
+    bool lowered = lower_step(g);
+    ESP_LOGE(TAG, "current guard: regulator shut down at %u MHz (vout %.0f mV), %s", mhz,
+             g->POWER_MANAGEMENT_MODULE.core_voltage,
+             lowered ? "restarting one step lower" : "already at the lowest frequency");
+    if (!lowered) {
+        return;
+    }
+    if (nvs_config_get_bool(NVS_CONFIG_AUTO_OPTIMIZE)) {
+        // the optimizer must not try this step again right after the restart
+        nvs_config_set_u16(NVS_CONFIG_AUTO_OPTIMIZE_TRIP, mhz);
+    }
+    vTaskDelay(pdMS_TO_TICKS(1500)); // let the settings reach flash
+    esp_restart();
+}
+
+// Highest step at or below the frequency, -1 if below all steps.
+static int step_index(const TuneStep * steps, int n, uint16_t mhz)
+{
+    int idx = -1;
+    for (int i = 0; i < n; i++) {
+        if (steps[i].mhz <= mhz) {
+            idx = i;
+        }
+    }
+    return idx;
+}
+
+static void ao_set(uint16_t mhz, uint16_t mv)
+{
+    save_setting(mhz, mv);
+    ao.last_mhz = mhz;
+    ao.last_mv = mv;
+}
+
+static void ao_restart_window(int64_t now, bool settle)
+{
+    ao.phase_start_us = now;
+    ao.settle_until_us = settle ? now + AO_SETTLE_US : now;
+    ao.samples = 0;
+    ao.hash_samples = 0;
+    ao.hash_sum = 0;
+    ao.err_sum = 0;
+    ao.iout_max = 0;
+    ao.temp_max = 0;
+    ao.vr_max = 0;
+    ao.vin_min = 1e9f;
+    ao.power_max = 0;
+}
+
+static void ao_block(int idx, int64_t now, int64_t for_us)
+{
+    if (idx >= 0 && idx < AO_MAX_STEPS && ao.blocked_until_us[idx] < now + for_us) {
+        ao.blocked_until_us[idx] = now + for_us;
+    }
+}
+
+// A failed probe leaves the step alone for 6 h, twice as long after each further
+// failure. Returns the hours.
+static int ao_fail(int idx, int64_t now)
+{
+    if (idx < 0 || idx >= AO_MAX_STEPS) {
+        return 0;
+    }
+    int shift = ao.fails[idx] < AO_BLOCK_FAILED_MAX_SHIFT ? ao.fails[idx] : AO_BLOCK_FAILED_MAX_SHIFT;
+    int hours = AO_BLOCK_FAILED_H << shift;
+    if (ao.fails[idx] < 255) {
+        ao.fails[idx]++;
+    }
+    ao_block(idx, now, SEC(3600LL * hours));
+    return hours;
+}
+
+static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
+{
+    int n;
+    const TuneStep * steps = board_steps(g, &n);
+
+    if (!steps || n == 0 || !nvs_config_get_bool(NVS_CONFIG_AUTO_OPTIMIZE)) {
+        if (ao.active) {
+            ESP_LOGI(TAG, "auto-optimize: off, staying at %u MHz / %u mV", current_mhz(), current_mv());
+        }
+        ao.active = false;
+        set_status("%s", steps && n ? "off" : "unsupported");
+        return;
+    }
+    if (mining_stopped) {
+        set_status("paused");
+        if (ao.active) {
+            ao_restart_window(now, true);
+        }
+        return;
+    }
+
+    uint16_t mhz = current_mhz();
+    uint16_t mv = current_mv();
+    PowerManagementModule * pm = &g->POWER_MANAGEMENT_MODULE;
+
+    // just switched on or booted
+    if (!ao.active) {
+        memset(&ao, 0, sizeof(ao));
+        ao.active = true;
+        ao.last_mhz = mhz;
+        ao.last_mv = mv;
+        uint16_t tripped = nvs_config_get_u16(NVS_CONFIG_AUTO_OPTIMIZE_TRIP);
+        if (tripped) {
+            for (int i = 0; i < n; i++) {
+                if (steps[i].mhz == tripped) {
+                    ao_block(i, now, AO_BLOCK_TRIP_US);
+                }
+            }
+            nvs_config_set_u16(NVS_CONFIG_AUTO_OPTIMIZE_TRIP, 0);
+            ESP_LOGW(TAG, "auto-optimize: regulator shut down at %u MHz before the restart, not trying it for 24 h", tripped);
+        }
+        ESP_LOGI(TAG, "auto-optimize: on at %u MHz / %u mV", mhz, mv);
+        ao_restart_window(now, true);
+        return;
+    }
+
+    // changed by a guard, the overheat stop or by hand
+    if (mhz != ao.last_mhz || mv != ao.last_mv) {
+        if (mhz < ao.last_mhz) {
+            int left = step_index(steps, n, ao.last_mhz);
+            int hours = 2;
+            if (ao.probing) {
+                hours = ao_fail(left, now);
+            } else {
+                ao_block(left, now, AO_BLOCK_GUARD_US);
+            }
+            ESP_LOGW(TAG, "auto-optimize: stepped down from %u MHz by a guard, not trying it for %d h", ao.last_mhz, hours);
+        } else {
+            ESP_LOGI(TAG, "auto-optimize: setting changed to %u MHz / %u mV", mhz, mv);
+        }
+        ao.probing = false;
+        ao.last_mhz = mhz;
+        ao.last_mv = mv;
+        ao_restart_window(now, true);
+        return;
+    }
+
+    // collect
+    if (now >= ao.settle_until_us) {
+        ao.samples++;
+        float ghs = g->SYSTEM_MODULE.current_hashrate;
+        if (ghs > 0.0f) {
+            float err = g->SYSTEM_MODULE.error_percentage;
+            if (err < 0.0f || err > 100.0f) {
+                err = 0.0f;
+            }
+            ao.hash_samples++;
+            ao.hash_sum += ghs * (1.0f - err / 100.0f);
+            ao.err_sum += err;
+        }
+        float iout = pm->current / 1000.0f;
+        float chip = chip_temp(g);
+        float vin = pm->voltage / 1000.0f;
+        if (iout > ao.iout_max) ao.iout_max = iout;
+        if (chip > ao.temp_max) ao.temp_max = chip;
+        if (pm->vr_temp > ao.vr_max) ao.vr_max = pm->vr_temp;
+        if (vin > 0.5f && vin < ao.vin_min) ao.vin_min = vin;
+        if (pm->power > ao.power_max) ao.power_max = pm->power;
+    }
+
+    float guard_a = current_guard_a(g);
+    float nominal_v = g->DEVICE_CONFIG.family.nominal_voltage;
+    float max_power = g->DEVICE_CONFIG.family.max_power;
+    bool filled = ao.samples > 0 && (float) ao.hash_samples >= AO_MIN_FILL * (float) ao.samples;
+    unsigned minutes = (unsigned) ((now - ao.phase_start_us) / SEC(60));
+
+    if (ao.probing) {
+        set_status("trying %u/%u (%u of %d min)", mhz, mv, minutes, (int) (AO_PROBE_US / SEC(60)));
+        if (now - ao.phase_start_us < AO_PROBE_US) {
+            return;
+        }
+        if (!filled) {
+            // no reliable hashrate (pool outage?): measure again
+            ao_restart_window(now, false);
+            return;
+        }
+        float mean = (float) (ao.hash_sum / ao.hash_samples);
+        float err = (float) (ao.err_sum / ao.hash_samples);
+        float gain = (float) mhz / (float) ao.prev_mhz - 1.0f;
+        float need = ao.baseline * (1.0f + 0.5f * gain);
+        bool current_ok = guard_a <= 0.0f || ao.iout_max <= guard_a - AO_KEEP_CURRENT_MARGIN_A;
+        bool temp_ok = ao.temp_max <= AO_KEEP_CHIP_C;
+        bool supply_ok = (nominal_v <= 0.0f || ao.vin_min >= nominal_v * AO_KEEP_VIN_FACTOR) &&
+                         (max_power <= 0.0f || ao.power_max <= max_power);
+        bool limits_ok = current_ok && temp_ok && supply_ok;
+        uint16_t max_mv = steps[n - 1].mv;
+
+        if (mean >= need && limits_ok) {
+            if (ao.probe_idx >= 0 && ao.probe_idx < AO_MAX_STEPS) {
+                ao.fails[ao.probe_idx] = 0;
+            }
+            ESP_LOGI(TAG,
+                     "auto-optimize: keeping %u MHz / %u mV: %.0f GH/s effective (before %.0f), errors %.2f %%, "
+                     "iout max %.2f A, chip max %.1f C, vin min %.2f V",
+                     mhz, mv, mean, ao.baseline, err, ao.iout_max, ao.temp_max, ao.vin_min);
+        } else if (limits_ok && !ao.retried && err > AO_RETRY_ERROR_PCT && mv + AO_RETRY_MV <= max_mv) {
+            // missed only because the chip makes too many errors at this voltage
+            ESP_LOGI(TAG,
+                     "auto-optimize: %u MHz / %u mV gave %.0f GH/s effective (needed %.0f) with %.2f %% errors, "
+                     "trying %u mV",
+                     mhz, mv, mean, need, err, mv + AO_RETRY_MV);
+            ao.retried = true;
+            ao_set(mhz, mv + AO_RETRY_MV);
+            ao_restart_window(now, true);
+            return;
+        } else {
+            int hours = ao_fail(ao.probe_idx, now);
+            ESP_LOGW(TAG,
+                     "auto-optimize: back to %u MHz / %u mV: %.0f GH/s effective (needed %.0f), errors %.2f %%, "
+                     "iout max %.2f A, chip max %.1f C, vin min %.2f V, power max %.1f W - not trying %u MHz for %d h",
+                     ao.prev_mhz, ao.prev_mv, mean, need, err, ao.iout_max, ao.temp_max, ao.vin_min, ao.power_max, mhz,
+                     hours);
+            ao_set(ao.prev_mhz, ao.prev_mv);
+        }
+        ao.probing = false;
+        ao_restart_window(now, true);
+        return;
+    }
+
+    int idx = step_index(steps, n, mhz);
+    int next = idx + 1;
+    if (next >= n) {
+        set_status("%u/%u: highest step", mhz, mv);
+        if (now - ao.phase_start_us >= AO_STABLE_US) {
+            ao_restart_window(now, false);
+        }
+        return;
+    }
+    set_status("%u/%u: watching (%u of %d min)", mhz, mv, minutes, (int) (AO_STABLE_US / SEC(60)));
+    if (now - ao.phase_start_us < AO_STABLE_US) {
+        return;
+    }
+
+    bool room = filled && (guard_a <= 0.0f || ao.iout_max <= guard_a - AO_UP_CURRENT_MARGIN_A) &&
+                ao.temp_max <= AO_UP_CHIP_C && ao.vr_max <= AO_UP_VR_C &&
+                (nominal_v <= 0.0f || ao.vin_min >= nominal_v * AO_UP_VIN_FACTOR) &&
+                (max_power <= 0.0f || ao.power_max <= max_power - AO_UP_POWER_MARGIN_W);
+    bool blocked = now < ao.blocked_until_us[next];
+    if (blocked || !room) {
+        ESP_LOGI(TAG,
+                 "auto-optimize: staying at %u MHz / %u mV (%s; iout max %.2f A, chip max %.1f C, vr max %.1f C, "
+                 "vin min %.2f V, power max %.1f W)",
+                 mhz, mv, blocked ? "next step on hold" : (filled ? "no headroom" : "no hashrate"), ao.iout_max,
+                 ao.temp_max, ao.vr_max, ao.vin_min, ao.power_max);
+        ao_restart_window(now, false);
+        return;
+    }
+
+    ao.baseline = (float) (ao.hash_sum / ao.hash_samples);
+    ao.prev_mhz = mhz;
+    ao.prev_mv = mv;
+    ao.probe_idx = next;
+    ao.probing = true;
+    ao.retried = false;
+    ESP_LOGI(TAG, "auto-optimize: trying %u MHz / %u mV (now %.0f GH/s effective, iout max %.2f A, chip max %.1f C)",
+             steps[next].mhz, steps[next].mv, ao.baseline, ao.iout_max, ao.temp_max);
+    ao_set(steps[next].mhz, steps[next].mv);
+    ao_restart_window(now, true);
+}
+
+void OSM_TUNER_tick(GlobalState * GLOBAL_STATE, bool mining_stopped)
+{
+    int64_t now = esp_timer_get_time();
+    if (last_tick_us && now - last_tick_us < TICK_US) {
+        return;
+    }
+    last_tick_us = now;
+
+    if (!OSM_TUNER_supported(GLOBAL_STATE)) {
+        set_status("unsupported");
+        return;
+    }
+
+    bool mining = !mining_stopped && GLOBAL_STATE->ASIC_initalized && !GLOBAL_STATE->SELF_TEST_MODULE.is_active &&
+                  !nvs_config_get_bool(NVS_CONFIG_OVERHEAT_MODE);
+    if (mining && !was_mining) {
+        mining_since_us = now;
+    }
+    was_mining = mining;
+
+    if (mining) {
+        check_vr_off(GLOBAL_STATE, now);
+        check_current_guard(GLOBAL_STATE, now);
+        check_temp_guard(GLOBAL_STATE, now);
+    } else {
+        temp_samples = 0;
+        current_samples = 0;
+        vr_off_samples = 0;
+    }
+    auto_optimize(GLOBAL_STATE, !mining, now);
+}

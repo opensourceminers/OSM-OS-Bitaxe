@@ -11,6 +11,7 @@
 #include "asic_init.h"
 #include "asic_reset.h"
 #include "self_test.h"
+#include "osm_tuner.h"
 #include "driver/uart.h"
 
 #define POLL_RATE 100
@@ -150,6 +151,9 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             mining_start(GLOBAL_STATE);
             is_paused = false;
         }
+
+        // OSM: guards and auto-optimizer (osm_tuner.c)
+        OSM_TUNER_tick(GLOBAL_STATE, is_paused || sys_module->hardware_fault || GLOBAL_STATE->SELF_TEST_MODULE.is_active);
 
         // If we've paused or have a hardware fault, skip doing anything else
         if (is_paused || sys_module->hardware_fault) {

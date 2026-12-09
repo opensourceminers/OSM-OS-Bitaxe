@@ -271,6 +271,7 @@ components:
         - autoOptimize
         - autoOptimizeSupported
         - autoOptimizeStatus
+        - powerSupplyAmps
         - primaryPoolIndex
         - secondaryPoolIndex
         - pools
@@ -501,6 +502,9 @@ components:
         autoOptimizeStatus:
           type: string
           description: OSM auto-optimizer state, e.g. "off", "unsupported", "paused", "690/1200 watching (3 of 20 min)"
+        powerSupplyAmps:
+          type: integer
+          description: Rating of the power supply in A (at the nominal voltage); the OSM auto-optimizer stays within it, 0 = no limit
         useCustomWWW:
           type: integer
           description: Whether to serve files from the SPIFFS www partition instead of the embedded Web UI (0=embedded, 1=custom/SPIFFS)
@@ -986,6 +990,13 @@ components:
           enum: [0, 1]
           examples:
             - 0
+        powerSupplyAmps:
+          type: integer
+          description: Rating of the power supply in A; the OSM auto-optimizer stays within it (0 = no limit)
+          minimum: 0
+          maximum: 30
+          examples:
+            - 6
         useCustomWWW:
           type: integer
           description: Whether to serve files from the SPIFFS www partition instead of the embedded Web UI (0=embedded, 1=custom/SPIFFS)

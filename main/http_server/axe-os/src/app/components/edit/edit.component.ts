@@ -46,6 +46,7 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
   // OSM auto-optimizer (osm_tuner.c)
   public autoOptimizeSupported: boolean = false;
   public autoOptimizeStatus: string = '';
+  public powerSupplyOptions: SelectOption[] = [];
 
   @Input() uri = '';
 
@@ -167,6 +168,15 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
       this.statsLimit = info.statsLimit || 720;
       this.autoOptimizeSupported = info.autoOptimizeSupported === 1;
       this.autoOptimizeStatus = info.autoOptimizeStatus || '';
+      const volts = info.nominalVoltage || 5;
+      this.powerSupplyOptions = [6, 8, 10].map(a => ({ name: `${volts} V / ${a} A (${volts * a} W)`, value: a }));
+      if (info.powerSupplyAmps !== undefined && !this.powerSupplyOptions.some(o => o.value === info.powerSupplyAmps)) {
+        this.powerSupplyOptions.push({
+          name: info.powerSupplyAmps ? `${volts} V / ${info.powerSupplyAmps} A (${volts * info.powerSupplyAmps} W)` : 'No limit',
+          value: info.powerSupplyAmps
+        });
+        this.powerSupplyOptions.sort((a, b) => a.value - b.value);
+      }
 
       // Check if overclock is enabled in NVS
       if (info.overclockEnabled) {
@@ -189,6 +199,7 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
           coreVoltage: [info.coreVoltage, [Validators.required]],
           frequency: [info.frequency, [Validators.required]],
           autoOptimize: [info.autoOptimize == 1],
+          powerSupplyAmps: [info.powerSupplyAmps ?? 6],
           autofanspeed: [info.autofanspeed == 1, [Validators.required]],
           minFanSpeed: [info.minFanSpeed, [Validators.required]],
           manualFanSpeed: [info.manualFanSpeed, [Validators.required]],
@@ -299,6 +310,7 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
     }
     if (!this.autoOptimizeSupported) {
       delete form.autoOptimize;
+      delete form.powerSupplyAmps;
     }
 
     const deviceUri = this.uri || '';
@@ -428,6 +440,7 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
       'coreVoltage',
       'frequency',
       'autoOptimize',
+      'powerSupplyAmps',
       'autofanspeed',
       'minFanSpeed',
       'manualFanSpeed',

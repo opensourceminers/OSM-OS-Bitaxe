@@ -15,13 +15,20 @@
 // (a large cooler keeps the chip cold while the regulator overheats at minimum fan).
 //
 // Auto-optimizer (setting "autoopt", off by default): after 20 min with headroom
-// (chip <= 65 C, regulator <= 85 C, current, input voltage, power) it tries the next
+// (chip <= 65 C, regulator <= 85 C, current, input voltage, power supply) it tries the next
 // measured step for 13 min and keeps it only if the effective hashrate rose and the
 // limits kept their distance (chip <= 67 C, regulator <= 90 C, ...). Effective
 // hashrate = hashrate counter x (1 - error rate): the counter includes the chip's wrong
 // results (up to 18 % at 1150 mV on a Gamma, verified by counting nonces). A probe that
 // misses only because of errors gets one retry with 25 mV more. Failed steps are left
 // alone for 6/12/24/48 h; the guards step down along the same steps.
+//
+// Power supply (setting "psu_amps", default 6 A = the usual 5 V 6 A supply of a Gamma):
+// the TPS546 does not measure its input current, so the optimizer estimates it from the
+// dashboard power (Vout x Iout + 5 W for the rest of the board) / Vin. A step up needs
+// 0.4 A headroom, a new step must stay within the rating, and a kept step that later
+// draws 3 % more is left again. On a 6 A supply a Gamma with Copper Pro cooler stops at
+// about 800/1250; 850/1300 draws about 6.5 A (09.12.2026).
 
 #include <math.h>
 #include <stdarg.h>
@@ -76,6 +83,8 @@ static const char * TAG = "osm_tuner";
 #define AO_UP_VIN_FACTOR 0.97f                 // input voltage x nominal: 4.85 V at 5 V
 #define AO_KEEP_VIN_FACTOR 0.96f               // 4.80 V at 5 V (TPS546 switches off at 4.5 V)
 #define AO_UP_POWER_MARGIN_W 3.0f              // headroom to the family's max power
+#define AO_UP_PSU_MARGIN_A 0.4f                // headroom to the power supply rating to try a step up
+#define AO_PSU_OVER_FACTOR 1.03f               // a kept step that later draws 3 % more is left
 #define AO_RETRY_ERROR_PCT 1.5f                // probe missed with this error rate: retry +25 mV
 #define AO_RETRY_MV 25
 #define AO_BLOCK_FAILED_H 6                    // failed probe: 6 h,
@@ -120,6 +129,7 @@ typedef struct {
     float vr_max;
     float vin_min;
     float power_max;
+    float supply_a_max;
     int64_t blocked_until_us[AO_MAX_STEPS];
     uint8_t fails[AO_MAX_STEPS];
 } AutoOptimizeState;
@@ -394,6 +404,7 @@ static void ao_restart_window(int64_t now, bool settle)
     ao.vr_max = 0;
     ao.vin_min = 1e9f;
     ao.power_max = 0;
+    ao.supply_a_max = 0;
 }
 
 static void ao_block(int idx, int64_t now, int64_t for_us)
@@ -507,11 +518,15 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
         if (pm->vr_temp > ao.vr_max) ao.vr_max = pm->vr_temp;
         if (vin > 0.5f && vin < ao.vin_min) ao.vin_min = vin;
         if (pm->power > ao.power_max) ao.power_max = pm->power;
+        // current from the power supply: the TPS546 does not measure it; the dashboard power
+        // (Vout x Iout + the family's offset for the rest of the board) divided by Vin
+        if (vin > 0.5f && pm->power / vin > ao.supply_a_max) ao.supply_a_max = pm->power / vin;
     }
 
     float guard_a = current_guard_a(g);
     float nominal_v = g->DEVICE_CONFIG.family.nominal_voltage;
     float max_power = g->DEVICE_CONFIG.family.max_power;
+    float psu_a = nvs_config_get_u16(NVS_CONFIG_PSU_AMPS); // power supply rating, 0 = no limit
     bool filled = ao.samples > 0 && (float) ao.hash_samples >= AO_MIN_FILL * (float) ao.samples;
     unsigned minutes = (unsigned) ((now - ao.phase_start_us) / SEC(60));
 
@@ -532,7 +547,8 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
         bool current_ok = guard_a <= 0.0f || ao.iout_max <= guard_a - AO_KEEP_CURRENT_MARGIN_A;
         bool temp_ok = ao.temp_max <= AO_KEEP_CHIP_C && ao.vr_max <= AO_KEEP_VR_C;
         bool supply_ok = (nominal_v <= 0.0f || ao.vin_min >= nominal_v * AO_KEEP_VIN_FACTOR) &&
-                         (max_power <= 0.0f || ao.power_max <= max_power);
+                         (max_power <= 0.0f || ao.power_max <= max_power) &&
+                         (psu_a <= 0.0f || ao.supply_a_max <= psu_a);
         bool limits_ok = current_ok && temp_ok && supply_ok;
         uint16_t max_mv = steps[n - 1].mv;
 
@@ -542,8 +558,9 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
             }
             ESP_LOGI(TAG,
                      "auto-optimize: keeping %u MHz / %u mV: %.0f GH/s effective (before %.0f), errors %.2f %%, "
-                     "iout max %.2f A, chip max %.1f C, vr max %.0f C, vin min %.2f V",
-                     mhz, mv, mean, ao.baseline, err, ao.iout_max, ao.temp_max, ao.vr_max, ao.vin_min);
+                     "iout max %.2f A, chip max %.1f C, vr max %.0f C, vin min %.2f V, supply %.2f of %.0f A",
+                     mhz, mv, mean, ao.baseline, err, ao.iout_max, ao.temp_max, ao.vr_max, ao.vin_min, ao.supply_a_max,
+                     psu_a);
         } else if (limits_ok && !ao.retried && err > AO_RETRY_ERROR_PCT && mv + AO_RETRY_MV <= max_mv) {
             // missed only because the chip makes too many errors at this voltage
             ESP_LOGI(TAG,
@@ -558,10 +575,10 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
             int hours = ao_fail(ao.probe_idx, now);
             ESP_LOGW(TAG,
                      "auto-optimize: back to %u MHz / %u mV: %.0f GH/s effective (needed %.0f), errors %.2f %%, "
-                     "iout max %.2f A, chip max %.1f C, vr max %.0f C, vin min %.2f V, power max %.1f W - not trying %u MHz "
-                     "for %d h",
-                     ao.prev_mhz, ao.prev_mv, mean, need, err, ao.iout_max, ao.temp_max, ao.vr_max, ao.vin_min, ao.power_max,
-                     mhz, hours);
+                     "iout max %.2f A, chip max %.1f C, vr max %.0f C, vin min %.2f V, supply %.2f of %.0f A - not trying "
+                     "%u MHz for %d h",
+                     ao.prev_mhz, ao.prev_mv, mean, need, err, ao.iout_max, ao.temp_max, ao.vr_max, ao.vin_min,
+                     ao.supply_a_max, psu_a, mhz, hours);
             ao_set(ao.prev_mhz, ao.prev_mv);
         }
         ao.probing = false;
@@ -571,6 +588,23 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
 
     int idx = step_index(steps, n, mhz);
     int next = idx + 1;
+
+    // a kept step that now draws more than the power supply is rated for (warmer room,
+    // more leakage): one step down, and leave this step alone for a while
+    if (now - ao.phase_start_us >= AO_STABLE_US && filled && psu_a > 0.0f &&
+        ao.supply_a_max > psu_a * AO_PSU_OVER_FACTOR && idx >= 0) {
+        int lower = steps[idx].mhz == mhz ? idx - 1 : idx;
+        if (lower >= 0) {
+            int hours = steps[idx].mhz == mhz ? ao_fail(idx, now) : 0;
+            uint16_t lmv = steps[lower].mv < mv ? steps[lower].mv : mv;
+            ESP_LOGW(TAG, "auto-optimize: %u MHz / %u mV draws %.2f A from the %.0f A power supply, back to %u MHz / %u mV "
+                     "(not trying %u MHz for %d h)", mhz, mv, ao.supply_a_max, psu_a, steps[lower].mhz, lmv, mhz, hours);
+            ao_set(steps[lower].mhz, lmv);
+            ao_restart_window(now, true);
+            return;
+        }
+    }
+
     if (next >= n) {
         set_status("%u/%u: highest step", mhz, mv);
         if (now - ao.phase_start_us >= AO_STABLE_US) {
@@ -586,14 +620,15 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
     bool room = filled && (guard_a <= 0.0f || ao.iout_max <= guard_a - AO_UP_CURRENT_MARGIN_A) &&
                 ao.temp_max <= AO_UP_CHIP_C && ao.vr_max <= AO_UP_VR_C &&
                 (nominal_v <= 0.0f || ao.vin_min >= nominal_v * AO_UP_VIN_FACTOR) &&
-                (max_power <= 0.0f || ao.power_max <= max_power - AO_UP_POWER_MARGIN_W);
+                (max_power <= 0.0f || ao.power_max <= max_power - AO_UP_POWER_MARGIN_W) &&
+                (psu_a <= 0.0f || ao.supply_a_max <= psu_a - AO_UP_PSU_MARGIN_A);
     bool blocked = now < ao.blocked_until_us[next];
     if (blocked || !room) {
         ESP_LOGI(TAG,
                  "auto-optimize: staying at %u MHz / %u mV (%s; iout max %.2f A, chip max %.1f C, vr max %.1f C, "
-                 "vin min %.2f V, power max %.1f W)",
+                 "vin min %.2f V, power max %.1f W, supply %.2f of %.0f A)",
                  mhz, mv, blocked ? "next step on hold" : (filled ? "no headroom" : "no hashrate"), ao.iout_max,
-                 ao.temp_max, ao.vr_max, ao.vin_min, ao.power_max);
+                 ao.temp_max, ao.vr_max, ao.vin_min, ao.power_max, ao.supply_a_max, psu_a);
         ao_restart_window(now, false);
         return;
     }

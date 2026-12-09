@@ -134,6 +134,8 @@ static Settings settings[NVS_CONFIG_COUNT] = {
     // OSM auto-optimizer (osm_tuner.c): off by default; the step on which the regulator shut down before a restart
     [NVS_CONFIG_AUTO_OPTIMIZE]                         = {.nvs_key_name = "autoopt",         .type = TYPE_BOOL,                                                                         .rest_name = "autoOptimize",                       .min = 0,  .max = 1},
     [NVS_CONFIG_AUTO_OPTIMIZE_TRIP]                    = {.nvs_key_name = "autoopt_trip",    .type = TYPE_U16},
+    // OSM: rating of the power supply in A; the auto-optimizer stays within it (0 = no limit)
+    [NVS_CONFIG_PSU_AMPS]                              = {.nvs_key_name = "psu_amps",        .type = TYPE_U16,   .default_value = {.u16 = 6},                                           .rest_name = "powerSupplyAmps",                    .min = 0,  .max = 30},
 };
 
 Settings *nvs_config_get_settings(NvsConfigKey key)

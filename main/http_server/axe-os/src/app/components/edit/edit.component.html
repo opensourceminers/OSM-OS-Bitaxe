@@ -59,6 +59,22 @@
             }
           </div>
         </div>
+        @if (form.controls['autoOptimize'].value) {
+          <div class="flex flex-col md:flex-row md:items-start mb-4 gap-2">
+            <label for="powerSupplySelect" class="w-full md:w-2/12 font-medium cursor-pointer">Power Supply</label>
+            <div class="w-full md:w-10/12">
+              <app-dropdown
+                id="powerSupplySelect"
+                formControlName="powerSupplyAmps"
+                [options]="powerSupplyOptions">
+              </app-dropdown>
+              <small class="block mt-1 text-secondary">
+                Auto-Optimize stays within this rating (estimated from the power shown on the dashboard).
+                With the usual 6 A supply a Gamma with a large cooler stops at about 800 MHz.
+              </small>
+            </div>
+          </div>
+        }
       }
       @if (form.get('overheat_mode')?.value === 1) {
         <div class="mt-4">

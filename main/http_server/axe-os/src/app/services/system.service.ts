@@ -179,6 +179,7 @@ export class SystemApiService {
         autoOptimize: 0 as const,
         autoOptimizeSupported: 1 as const,
         autoOptimizeStatus: "off",
+        powerSupplyAmps: 6,
         useCustomWWW: 0 as const,
         runningPartition: "factory",
         minFanSpeed: 25,

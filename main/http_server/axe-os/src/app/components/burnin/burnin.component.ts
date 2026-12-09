@@ -153,6 +153,11 @@ export class BurninComponent implements OnInit, OnDestroy {
     return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   }
 
+  // values exist once the warm-up is over (the firmware counts samples after it)
+  hasValues(a?: OsmBurninAssessment): boolean {
+    return (a?.values?.['samples'] ?? 0) > 0;
+  }
+
   inWarmup(a?: OsmBurninAssessment): boolean {
     return !!a && (a.elapsedSeconds ?? 0) < (this.status?.settleSeconds ?? 180);
   }

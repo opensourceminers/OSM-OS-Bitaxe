@@ -42,6 +42,12 @@
 .burnin-warning { color: #d97706; font-weight: 500; }
 .burnin-fail { color: #dc2626; font-weight: 500; }
 
+.burnin-title {
+  font-size: 2rem;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
 .burnin-badge {
   font-size: 1.125rem;
   padding: 0.25rem 0.75rem;
@@ -52,6 +58,11 @@
 
 // Print: only the report, black on white
 @media print {
+  html,
+  body {
+    background: #fff !important;
+  }
+
   body * {
     visibility: hidden;
   }
@@ -69,14 +80,25 @@
     margin: 0;
     padding: 0;
     background: #fff !important;
-    color: #000 !important;
     border: none !important;
     box-shadow: none !important;
   }
 
-  #burnin-report .text-secondary {
-    color: #444 !important;
+  #burnin-report * {
+    color: #000 !important;
+    border-color: #999 !important;
   }
+
+  #burnin-report .text-secondary {
+    color: #555 !important;
+  }
+
+  #burnin-report .burnin-pass { color: #15803d !important; }
+  #burnin-report .burnin-warning { color: #b45309 !important; }
+  #burnin-report .burnin-fail { color: #b91c1c !important; }
+  #burnin-report .burnin-badge.burnin-pass { border-color: #15803d !important; }
+  #burnin-report .burnin-badge.burnin-warning { border-color: #b45309 !important; }
+  #burnin-report .burnin-badge.burnin-fail { border-color: #b91c1c !important; }
 
   .burnin-noprint,
   #burnin-report .burnin-noprint {

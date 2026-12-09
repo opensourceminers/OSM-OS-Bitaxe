@@ -33,11 +33,13 @@
     </div>
     <div class="burnin-progress mb-4"><div [style.width.%]="progressPercent(live)"></div></div>
 
-    <table class="burnin-table mb-4">
-      <tr><td>Hashrate (effective)</td><td>{{ hashrate(live.values?.['hashrateEffective']) }}</td></tr>
-      <tr><td>Hashrate (counted / expected)</td><td>{{ hashrate(live.values?.['hashrateCounted']) }} / {{ hashrate(live.values?.['hashrateExpected']) }}</td></tr>
-      <tr><td>Power / efficiency</td><td>{{ number(live.values?.['power'], 1, 'W') }} / {{ number(live.values?.['efficiency'], 1, 'J/TH') }}</td></tr>
-    </table>
+    @if (hasValues(live)) {
+      <table class="burnin-table mb-4">
+        <tr><td>Hashrate (effective)</td><td>{{ hashrate(live.values?.['hashrateEffective']) }}</td></tr>
+        <tr><td>Hashrate (counted / expected)</td><td>{{ hashrate(live.values?.['hashrateCounted']) }} / {{ hashrate(live.values?.['hashrateExpected']) }}</td></tr>
+        <tr><td>Power / efficiency</td><td>{{ number(live.values?.['power'], 1, 'W') }} / {{ number(live.values?.['efficiency'], 1, 'J/TH') }}</td></tr>
+      </table>
+    }
 
     @if (live.checks?.length) {
       <table class="burnin-table mb-4">
@@ -61,7 +63,8 @@
   <div class="card mt-4" id="burnin-report">
     <div class="flex flex-wrap items-start justify-between gap-4 mb-4">
       <div>
-        <h2 class="m-0">Prüfprotokoll / Test report</h2>
+        <!-- not an h2: the theme colours headings with !important inside a layer, which print styles cannot override -->
+        <div class="burnin-title">Prüfprotokoll / Test report</div>
         <div class="text-secondary">{{ report.device?.family }} {{ report.device?.board }} · {{ report.device?.asic }}</div>
       </div>
       <div class="burnin-badge" [ngClass]="resultClass(report.result)">

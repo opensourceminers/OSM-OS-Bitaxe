@@ -146,6 +146,7 @@ static int current_samples;
 static int vr_off_samples;
 static int64_t last_temp_step_us;
 static int64_t last_current_step_us;
+static bool guard_stepped;                     // a guard of this module lowered the setting
 
 // nvs_config_set_*() only queue the value; nvs_task applies it a moment later. Until our
 // own change shows up in the getters, the old (or a half-applied) setting must not be
@@ -308,6 +309,7 @@ static void check_temp_guard(GlobalState * g, int64_t now)
 
     uint16_t mhz = current_mhz(), mv = current_mv(), new_mhz, new_mv;
     if (lower_step(g, &new_mhz, &new_mv)) {
+        guard_stepped = true;
         ESP_LOGW(TAG, "temp guard: chip %.1f C (limit %.0f), regulator %.0f C (limit %.0f), %u MHz / %u mV -> %u MHz / %u mV (saved)",
                  chip, limit, vr, vr_limit, mhz, mv, new_mhz, new_mv);
     } else {
@@ -335,6 +337,7 @@ static void check_current_guard(GlobalState * g, int64_t now)
 
     uint16_t mhz = current_mhz(), mv = current_mv(), new_mhz, new_mv;
     if (lower_step(g, &new_mhz, &new_mv)) {
+        guard_stepped = true;
         ESP_LOGW(TAG, "current guard: iout %.2f A above %.1f A, %u MHz / %u mV -> %u MHz / %u mV (saved)", iout, guard,
                  mhz, mv, new_mhz, new_mv);
     } else {
@@ -440,6 +443,7 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
             ESP_LOGI(TAG, "auto-optimize: off, staying at %u MHz / %u mV", current_mhz(), current_mv());
         }
         ao.active = false;
+        guard_stepped = false;
         set_status("%s", steps && n ? "off" : "unsupported");
         return;
     }
@@ -459,6 +463,7 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
     if (!ao.active) {
         memset(&ao, 0, sizeof(ao));
         ao.active = true;
+        guard_stepped = false;
         ao.last_mhz = mhz;
         ao.last_mv = mv;
         uint16_t tripped = nvs_config_get_u16(NVS_CONFIG_AUTO_OPTIMIZE_TRIP);
@@ -476,9 +481,12 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
         return;
     }
 
-    // changed by a guard, the overheat stop or by hand
+    // changed by a guard or by hand (also the firmware's overheat stop, which the
+    // guards normally pre-empt): only a guard's step down puts the left step on hold
     if (mhz != ao.last_mhz || mv != ao.last_mv) {
-        if (mhz < ao.last_mhz) {
+        bool by_guard = guard_stepped;
+        guard_stepped = false;
+        if (mhz < ao.last_mhz && by_guard) {
             int left = step_index(steps, n, ao.last_mhz);
             int hours = 2;
             if (ao.probing) {
@@ -489,6 +497,10 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
             ESP_LOGW(TAG, "auto-optimize: stepped down from %u MHz by a guard, not trying it for %d h", ao.last_mhz, hours);
         } else {
             ESP_LOGI(TAG, "auto-optimize: setting changed to %u MHz / %u mV", mhz, mv);
+            if (ao.probing) {
+                // a probe interrupted by hand does not count as failed
+                ESP_LOGI(TAG, "auto-optimize: probe of %u MHz interrupted", ao.last_mhz);
+            }
         }
         ao.probing = false;
         ao.last_mhz = mhz;

@@ -137,6 +137,14 @@ static int vr_off_samples;
 static int64_t last_temp_step_us;
 static int64_t last_current_step_us;
 
+// nvs_config_set_*() only queue the value; nvs_task applies it a moment later. Until our
+// own change shows up in the getters, the old (or a half-applied) setting must not be
+// taken for a change by a guard or by hand.
+#define PENDING_MAX_US SEC(5)
+static uint16_t pending_mhz;
+static uint16_t pending_mv;
+static int64_t pending_until_us;
+
 static const TuneStep * board_steps(GlobalState * g, int * n)
 {
     if (g->DEVICE_CONFIG.family.id == GAMMA && g->DEVICE_CONFIG.TPS546) {
@@ -196,6 +204,23 @@ static void save_setting(uint16_t mhz, uint16_t mv)
 {
     nvs_config_set_u16(NVS_CONFIG_ASIC_VOLTAGE, mv);
     nvs_config_set_float(NVS_CONFIG_ASIC_FREQUENCY, (float) mhz);
+    pending_mhz = mhz;
+    pending_mv = mv;
+    pending_until_us = esp_timer_get_time() + PENDING_MAX_US;
+}
+
+// True while our last change has not reached the getters yet (at most 5 s; after that
+// it was overwritten, e.g. by hand, and the current setting counts).
+static bool setting_pending(int64_t now)
+{
+    if (!pending_until_us) {
+        return false;
+    }
+    if ((current_mhz() == pending_mhz && current_mv() == pending_mv) || now >= pending_until_us) {
+        pending_until_us = 0;
+        return false;
+    }
+    return true;
 }
 
 static float oc_fault_limit_a(GlobalState * g)
@@ -221,7 +246,7 @@ static float chip_temp(GlobalState * g)
 
 // Saves the next lower step (voltage never raised), below the lowest step the next
 // lower entry of the chip's frequency list. False if there is nothing lower.
-static bool lower_step(GlobalState * g)
+static bool lower_step(GlobalState * g, uint16_t * new_mhz, uint16_t * new_mv)
 {
     int n;
     const TuneStep * steps = board_steps(g, &n);
@@ -230,7 +255,9 @@ static bool lower_step(GlobalState * g)
 
     for (int i = n - 1; i >= 0; i--) {
         if (steps[i].mhz < mhz) {
-            save_setting(steps[i].mhz, steps[i].mv < mv ? steps[i].mv : mv);
+            *new_mhz = steps[i].mhz;
+            *new_mv = steps[i].mv < mv ? steps[i].mv : mv;
+            save_setting(*new_mhz, *new_mv);
             return true;
         }
     }
@@ -244,6 +271,8 @@ static bool lower_step(GlobalState * g)
     if (!lower) {
         return false;
     }
+    *new_mhz = lower;
+    *new_mv = mv;
     save_setting(lower, mv);
     return true;
 }
@@ -267,10 +296,10 @@ static void check_temp_guard(GlobalState * g, int64_t now)
     last_temp_step_us = now;
     temp_samples = 0;
 
-    uint16_t mhz = current_mhz(), mv = current_mv();
-    if (lower_step(g)) {
+    uint16_t mhz = current_mhz(), mv = current_mv(), new_mhz, new_mv;
+    if (lower_step(g, &new_mhz, &new_mv)) {
         ESP_LOGW(TAG, "temp guard: chip %.1f C (limit %.0f), regulator %.0f C (limit %.0f), %u MHz / %u mV -> %u MHz / %u mV (saved)",
-                 chip, limit, vr, vr_limit, mhz, mv, current_mhz(), current_mv());
+                 chip, limit, vr, vr_limit, mhz, mv, new_mhz, new_mv);
     } else {
         ESP_LOGW(TAG, "temp guard: chip %.1f C (limit %.0f), regulator %.0f C (limit %.0f), already at the lowest frequency %u MHz",
                  chip, limit, vr, vr_limit, mhz);
@@ -294,10 +323,10 @@ static void check_current_guard(GlobalState * g, int64_t now)
     last_current_step_us = now;
     current_samples = 0;
 
-    uint16_t mhz = current_mhz(), mv = current_mv();
-    if (lower_step(g)) {
+    uint16_t mhz = current_mhz(), mv = current_mv(), new_mhz, new_mv;
+    if (lower_step(g, &new_mhz, &new_mv)) {
         ESP_LOGW(TAG, "current guard: iout %.2f A above %.1f A, %u MHz / %u mV -> %u MHz / %u mV (saved)", iout, guard,
-                 mhz, mv, current_mhz(), current_mv());
+                 mhz, mv, new_mhz, new_mv);
     } else {
         ESP_LOGW(TAG, "current guard: iout %.2f A above %.1f A, already at the lowest frequency %u MHz", iout, guard, mhz);
     }
@@ -317,8 +346,8 @@ static void check_vr_off(GlobalState * g, int64_t now)
         return;
     }
     vr_off_samples = 0;
-    uint16_t mhz = current_mhz();
-    bool lowered = lower_step(g);
+    uint16_t mhz = current_mhz(), new_mhz, new_mv;
+    bool lowered = lower_step(g, &new_mhz, &new_mv);
     ESP_LOGE(TAG, "current guard: regulator shut down at %u MHz (vout %.0f mV), %s", mhz,
              g->POWER_MANAGEMENT_MODULE.core_voltage,
              lowered ? "restarting one step lower" : "already at the lowest frequency");
@@ -610,6 +639,9 @@ void OSM_TUNER_tick(GlobalState * GLOBAL_STATE, bool mining_stopped)
         set_status("unsupported");
         return;
     }
+    if (setting_pending(now)) {
+        return;
+    }
 
     bool mining = !mining_stopped && GLOBAL_STATE->ASIC_initalized && !GLOBAL_STATE->SELF_TEST_MODULE.is_active &&
                   !nvs_config_get_bool(NVS_CONFIG_OVERHEAT_MODE);
@@ -626,6 +658,10 @@ void OSM_TUNER_tick(GlobalState * GLOBAL_STATE, bool mining_stopped)
         temp_samples = 0;
         current_samples = 0;
         vr_off_samples = 0;
+    }
+    // a guard just saved a lower step: let it arrive before the optimizer looks again
+    if (setting_pending(now)) {
+        return;
     }
     auto_optimize(GLOBAL_STATE, !mining, now);
 }

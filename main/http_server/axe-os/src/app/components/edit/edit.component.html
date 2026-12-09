@@ -54,7 +54,7 @@
               only if the real hashrate (minus the chip's errors) goes up. Steps down on its own when it gets warmer.
               Frequency and voltage are set automatically while this is on.
             </small>
-            @if (form.controls['autoOptimize'].value && autoOptimizeStatus) {
+            @if (form.controls['autoOptimize'].value && autoOptimizeStatus && autoOptimizeStatus !== 'off') {
               <small class="block mt-1 font-medium">Status: {{ autoOptimizeStatus }}</small>
             }
           </div>

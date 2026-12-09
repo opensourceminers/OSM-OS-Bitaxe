@@ -213,6 +213,23 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
           takeUntil(this.destroy$)
         ).subscribe(() => this.updateSelectOptions());
 
+      // Local device: follow the auto-optimizer live (status, and the step it runs while on)
+      if (!deviceUri) {
+        this.liveDataService.info$.pipe(
+          takeUntil(this.destroy$)
+        ).subscribe(live => {
+          if (live.autoOptimizeStatus !== undefined) {
+            this.autoOptimizeStatus = live.autoOptimizeStatus;
+          }
+          if (this.autoOptimizeSupported && live.autoOptimize === 1 && this.form.controls['autoOptimize'].value
+              && (live.frequency !== this.form.controls['frequency'].value
+                  || live.coreVoltage !== this.form.controls['coreVoltage'].value)) {
+            this.form.patchValue({ frequency: live.frequency, coreVoltage: live.coreVoltage }, { emitEvent: false });
+            this.updateSelectOptions();
+          }
+        });
+      }
+
       // The auto-optimizer sets frequency and voltage itself
       this.form.controls['autoOptimize'].valueChanges.pipe(
         startWith(this.form.controls['autoOptimize'].value),

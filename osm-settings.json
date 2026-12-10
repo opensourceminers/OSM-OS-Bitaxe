@@ -55,7 +55,7 @@
       }
     },
     "copperzilla": {
-      "_name": "Bitaxe Copperzilla",
+      "_name": "Bitaxe Gamma 601 Copper Pro (Werks-Image factory-copperzilla)",
       "_comment": "800/1250 seit 10.12.2026 (Betreiber; 09.12. kurz 750/1250): mit Copper-Pro-Kuehler rund 1,6 TH/s effektiv bei rund 28 W, am 5-V-6-A-Netzteil knapp (messungen/2026-12-09-bitaxe-gamma-copperpro)",
       "frequency": 800,
       "core_voltage": 1250,

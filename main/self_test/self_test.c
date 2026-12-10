@@ -27,6 +27,12 @@
 // Test Fan Speed
 #define SELF_TEST_MIN_FAN_PERCENT 10.0f
 #define SELF_TEST_MAX_FAN_PERCENT 100.0f
+// OSM: with a large cooler (Copper Pro) the chip barely warms up at the chip's default
+// frequency, the warm-up never ended and the fan stayed at the minimum. Warm up for at most
+// 3 minutes, and check the fan at full speed (does it turn?) instead of at whatever speed
+// the temperature control left it.
+#define SELF_TEST_WARMUP_MAX_MS 180000
+#define SELF_TEST_FAN_SPINUP_MAX_MS 5000
 #define SELF_TEST_PID_SAMPLE_TIME_MS 100
 #define SELF_TEST_PID_P 5.0f
 #define SELF_TEST_PID_I 0.1f
@@ -366,12 +372,22 @@ void self_test_show_message(GlobalState * GLOBAL_STATE, const char * msg)
 
 static esp_err_t test_fan_sense(GlobalState * GLOBAL_STATE)
 {
-    uint16_t fan_speed = Thermal_get_fan_speed(&GLOBAL_STATE->DEVICE_CONFIG);
     uint16_t target_speed = GLOBAL_STATE->DEVICE_CONFIG.self_test_fan_target_rpm != 0
                                 ? GLOBAL_STATE->DEVICE_CONFIG.self_test_fan_target_rpm
                                 : nvs_config_get_u16(NVS_CONFIG_SELF_TEST_FAN_SPEED);
 
-    ESP_LOGI(TAG, "fanSpeed: %d RPM", fan_speed);
+    // OSM: full speed, then up to 5 s for the fan to spin up
+    self_test_set_fan_percent(GLOBAL_STATE, SELF_TEST_MAX_FAN_PERCENT);
+    uint16_t fan_speed = 0;
+    for (int waited_ms = 0; waited_ms <= SELF_TEST_FAN_SPINUP_MAX_MS; waited_ms += 500) {
+        vTaskDelay(500 / portTICK_PERIOD_MS);
+        fan_speed = Thermal_get_fan_speed(&GLOBAL_STATE->DEVICE_CONFIG);
+        if (fan_speed > target_speed) {
+            break;
+        }
+    }
+
+    ESP_LOGI(TAG, "fanSpeed: %d RPM at %.0f %% (minimum %d RPM)", fan_speed, SELF_TEST_MAX_FAN_PERCENT, target_speed);
     if (fan_speed > target_speed) {
         return ESP_OK;
     }
@@ -586,8 +602,15 @@ void self_test_task(void * pvParameters)
     ESP_LOGI(TAG, "ASIC Temp %.1f°C", asic_temp);
 
     self_test_set_fan_percent(GLOBAL_STATE, SELF_TEST_MIN_FAN_PERCENT);
+    uint64_t warmup_start_us = esp_timer_get_time();
     while (asic_temp < warmup_temp)
     {
+        if (esp_timer_get_time() - warmup_start_us > (uint64_t) SELF_TEST_WARMUP_MAX_MS * 1000) {
+            // OSM: large cooler, the chip will not get there at this frequency
+            ESP_LOGW(TAG, "Warm-up stopped after %d s at %.1f°C (target %.1f°C), testing anyway",
+                     SELF_TEST_WARMUP_MAX_MS / 1000, asic_temp, warmup_temp);
+            break;
+        }
         vTaskDelay(500 / portTICK_PERIOD_MS);
         asic_temp = self_test_get_valid_control_temp(GLOBAL_STATE);
         ESP_LOGI(TAG, "Warming up to %.1f°C: %.1f°C", warmup_temp, asic_temp);

@@ -1,11 +1,96 @@
 # OSM-OS Bitaxe
 
 Fork von [bitaxeorg/ESP-Miner](https://github.com/bitaxeorg/ESP-Miner) (AxeOS) durch
-[Open Source Miners](https://opensourceminers.de). Identisch mit dem Original, geaendert sind nur die Defaults:
+[Open Source Miners](https://opensourceminers.de). Basis ist die jeweils letzte stabile AxeOS-Version
+(derzeit v2.15.4). Geändert sind die Auslieferungseinstellungen, dazu kommen Schutz-, Test- und
+Komfortfunktionen. Was in welcher Version neu ist, steht in den [Releases](https://github.com/opensourceminers/OSM-OS-Bitaxe/releases).
 
-- Default-Pool: `pool.opensourceminers.de:3333` (Fallback: `solo.ckpool.org:3333`)
+Flashen im Browser: [flasher.opensourceminers.de](https://flasher.opensourceminers.de) und
+[flasher.bitaxe.de](https://flasher.bitaxe.de) · Lizenz: GPLv3 (wie Upstream)
 
-Flashen im Browser: [flasher.opensourceminers.de](https://flasher.opensourceminers.de) · Lizenz: GPLv3 (wie Upstream)
+## Auslieferungseinstellungen
+
+Alle Werte stehen in [`osm-settings.json`](osm-settings.json). `tools/osm_settings.py --apply` schreibt sie in die
+Werks-Images, die CI prüft vor jedem Build mit `--check`, dass die Images dazu passen.
+
+- Pool `pool.bitaxe.de:3333`, Ersatz-Pool `pool.opensourceminers.de:3333`, Hostname `OSM-Miner`,
+  automatische Lüfterregelung
+- Bitaxe Gamma 601: 625 MHz / 1200 mV (Original 525 MHz / 1150 mV)
+- Bitaxe Gamma 601 Copper Pro (Gamma 601 mit Copper-Pro-Kühler, eigenes Werks-Image `factory-copperzilla`):
+  800 MHz / 1250 mV, Lüfter-Zieltemperatur 60 °C
+- Bitaxe Supra Hex 702: 550 MHz / 1250 mV (Original 490 MHz / 1166 mV)
+- Werks-Selftest mit eigenem Takt und eigener Spannung je Board (`selftest_freq`, `selftest_volt`): Gamma 601 und
+  Gamma 601 Copper Pro mit 525 MHz / 1200 mV, Supra Hex 702 mit 550 MHz / 1250 mV. Mit den Chip-Standardwerten
+  machten kalte Chips zu viele Rechenfehler bzw. wurden nicht alle ASICs erkannt. Das Aufwärmen dauert höchstens
+  3 Minuten, die Lüfterprüfung läuft bei vollem Lüfter.
+- Alle übrigen Boards: Takt und Spannung wie im Original
+
+Ein Update über die Update-Seite ändert diese Einstellungen nicht, sie gelten für neu geflashte Geräte.
+
+## Funktionen für alle Boards
+
+- **Effektive Hashrate:** Das Dashboard zeigt als Hauptwert die Hashrate ohne die Rechenfehler des Chips
+  (Zählregister × (1 − Fehlerrate)), darunter die gezählte. Mittelwerte, Effizienz (J/TH), Diagramm, Browser-Tab
+  und Swarm nutzen den effektiven Wert. Bei knapper Spannung macht ein BM1370 bis zu 18 % Rechenfehler, die das
+  Original als Hashrate mitzählt.
+- **Duplikatfilter:** Meldet der Chip dasselbe Ergebnis zweimal (kommt beim Taktwechsel vor), geht es nur einmal an
+  den Pool.
+- **Lüfterausfall-Erkennung:** Steht der Lüfter und werden Chip oder Spannungsregler heiß (Zieltemperatur plus 10 °C
+  bzw. plus 30 °C), stoppt das Mining mit einer Fehlermeldung im Dashboard. Ohne Erwärmung gibt es nur einen
+  Hinweis, z. B. bei einem Lüfter ohne Drehzahlsignal. Dreht der Lüfter wieder, läuft das Mining von selbst weiter.
+- **Testmodus (Menü „Test“):** Burn-in über 10, 30 oder 60 Minuten mit der aktuellen Einstellung, gedacht für
+  Händler, Werkstatt und nach einem Kühlerwechsel. Geprüft werden Hashrate, Fehlerrate, Chip- und Reglertemperatur,
+  Lüfter, Eingangsspannung, abgelehnte Shares und Eingriffe der Wächter. Das Prüfprotokoll bleibt im Gerät
+  gespeichert und lässt sich drucken, als PDF speichern oder als JSON herunterladen.
+- **Update-Seite:** „Check“ findet neuere OSM-Firmware und installiert sie mit einem Klick, die Einstellungen
+  bleiben erhalten.
+- **BOOT-Knopf** reagiert wieder (Bildschirm wechseln, Access Point umschalten, Selftest mit 2 s Druck abbrechen).
+  Im Original ist er seit v2.15.2 ohne Funktion.
+- **Zertifikate:** eingebautes CA-Bündel erneuert (Stand 20.10.2026), Zertifikate der kompromittierten
+  Zertifizierungsstelle eMudhra werden nicht mehr akzeptiert (Pool-Verbindungen mit TLS).
+
+## Autotune und Wächter (Bitaxe Gamma 600–603 und Gamma 601 Copper Pro)
+
+Modul [`main/osm_tuner.c`](main/osm_tuner.c). Die Stufen sind an eigenen Geräten gemessen.
+
+- **Autotune** (Einstellungen → „Autotune“, ab Werk aus): Hat das Gerät 20 Minuten lang Reserve, probiert die
+  Firmware 13 Minuten lang die nächsthöhere Stufe (525 MHz / 1150 mV bis 850 MHz / 1300 mV). Sie behält die Stufe
+  nur, wenn die effektive Hashrate steigt und die Grenzen eingehalten werden: Chip höchstens 67 °C,
+  Spannungsregler höchstens 90 °C, dazu Strom, Eingangsspannung und Netzteil. Gescheiterte Stufen werden 6, 12, 24
+  und dann 48 Stunden ausgelassen.
+- **Spannungsabstimmung:** Ist keine höhere Stufe möglich, probiert Autotune bei unter 0,3 % Rechenfehlern 25 mV
+  weniger, bei über 1,5 % 25 mV mehr, höchstens ±50 mV je Stufe. Behalten wird nur, was die effektive Hashrate
+  hält bzw. steigert. Die gelernten Werte bleiben gespeichert, eine gescheiterte Probe wird 12 Stunden lang nicht
+  wiederholt, auch nicht nach einem Neustart.
+- **Netzteil** („Power Supply“, ab Werk 5 V / 6 A): Autotune bleibt innerhalb der Nennleistung des Netzteils.
+  Der Eingangsstrom wird aus der Dashboard-Leistung geschätzt, weil der Spannungsregler ihn nicht misst.
+- **Temperaturwächter:** Chip 10 Sekunden über 72 °C oder Spannungsregler über 100 °C → eine Stufe zurück,
+  gespeichert. Das Original stoppt erst bei 75 °C bzw. 105 °C das Mining.
+- **Stromwächter:** Kernstrom 6 Sekunden über 28 A → eine Stufe zurück. Schaltet der Spannungsregler trotzdem ab,
+  startet die Firmware eine Stufe tiefer neu, statt stehen zu bleiben.
+- **Lüfter:** Die Automatik regelt auch nach dem Spannungsregler und hält ihn bei der Zieltemperatur plus 20 °C.
+  Mit großem Kühler blieb der Chip kalt, der Lüfter lief auf Minimum und der Regler wurde über 90 °C heiß.
+
+Die Wächter arbeiten auch mit ausgeschaltetem Autotune.
+
+## Zusätzliche API
+
+| Endpunkt / Feld | Inhalt |
+| --- | --- |
+| `GET /api/system/info` → `hashRateEffective`, `hashRateEffective_1m`, `_10m`, `_1h` | effektive Hashrate in GH/s |
+| `GET /api/system/info` → `duplicateSharesDropped` | nicht gesendete doppelte Ergebnisse |
+| `GET /api/system/info` → `fanStatus` | `ok`, `no_signal` oder `stopped` |
+| `GET /api/system/info` → `autoOptimize`, `autoOptimizeSupported`, `autoOptimizeStatus`, `powerSupplyAmps` | Autotune |
+| `PATCH /api/system` → `autoOptimize`, `powerSupplyAmps` | Autotune ein/aus, Netzteil in A |
+| `GET /api/system/statistics` → Spalte `hashrateEffective` | effektive Hashrate im Verlauf |
+| `GET /api/osm/burnin` | Status, laufende Werte und letztes Prüfprotokoll des Burn-in-Tests |
+| `POST /api/osm/burnin` mit `{"action": "start", "minutes": 30}` bzw. `{"action": "stop"}` | Burn-in starten (5–240 min) oder abbrechen |
+
+## Versionen und Build
+
+- Versionen: `v<AxeOS-Version>.<Zähler>-osm`, z. B. `v2.15.4.7-osm`. Jedes Release enthält `esp-miner.bin` für
+  Updates übers Netz und ein Werks-Image `esp-miner-factory-<board>-<version>.bin` je Board.
+- Die Release-Workflows bauen die Werks-Images beim Veröffentlichen eines Releases.
 
 ---
 [![](https://dcbadge.vercel.app/api/server/3E8ca2dkcC)](https://discord.gg/osmu)

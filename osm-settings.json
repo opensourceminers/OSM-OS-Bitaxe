@@ -56,8 +56,8 @@
     },
     "copperzilla": {
       "_name": "Bitaxe Copperzilla",
-      "_comment": "750/1250 seit 09.12.2026 (Betreiber): mit Copper-Pro-Kuehler 1,51 statt 1,48 TH/s effektiv, Fehlerrate 0-1,6 statt 2,7-5,4 %, +2 W (messungen/2026-12-09-bitaxe-gamma-copperpro)",
-      "frequency": 750,
+      "_comment": "800/1250 seit 10.12.2026 (Betreiber; 09.12. kurz 750/1250): mit Copper-Pro-Kuehler rund 1,6 TH/s effektiv bei rund 28 W, am 5-V-6-A-Netzteil knapp (messungen/2026-12-09-bitaxe-gamma-copperpro)",
+      "frequency": 800,
       "core_voltage": 1250,
       "temp_target": 60
     }

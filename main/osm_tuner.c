@@ -28,6 +28,7 @@
 // drop and errors stay < 1 %), or 25 mV more if it makes many (> 1.5 %; kept only with 1 %
 // more effective hashrate and headroom). The learned offset per step (at most +-50 mV) is
 // kept in NVS "autoopt_trim"; a step not learned yet starts with the offset of the step below.
+// A failed voltage probe is kept there too, so a restart does not repeat it before 12 h.
 // Less voltage means less power and supply current, which can open the next step on a 6 A supply.
 //
 // Power supply (setting "psu_amps", default 6 A = the usual 5 V 6 A supply of a Gamma):
@@ -164,6 +165,11 @@ typedef struct {
 
 // learned voltage offset per step in mV (AO_TRIM_UNKNOWN = not learned yet), NVS "autoopt_trim"
 static int16_t trim_mv[AO_MAX_STEPS];
+// a voltage probe from the learned offset failed (kept in NVS, so that a restart does not
+// lift the 12 h hold: after a restart the hold starts again); cleared when the offset changes
+#define TRIM_FAILED_DOWN 0x01
+#define TRIM_FAILED_UP 0x02
+static uint8_t trim_failed[AO_MAX_STEPS];
 static bool trims_loaded;
 
 static AutoOptimizeState ao;
@@ -437,14 +443,23 @@ static void load_trims(void)
     for (int i = 0; i < AO_MAX_STEPS; i++) {
         trim_mv[i] = AO_TRIM_UNKNOWN;
     }
+    memset(trim_failed, 0, sizeof(trim_failed));
     char * stored = nvs_config_get_string(NVS_CONFIG_AUTO_OPTIMIZE_TRIM);
-    // "0,-25,?,25,..." one entry per step, "?" = not learned
+    // "0,-25d,?,25u,..." one entry per step, "?" = not learned, suffix d/u = a probe with
+    // less/more voltage failed
     const char * p = stored;
     for (int i = 0; p && *p && i < AO_MAX_STEPS; i++) {
         if (*p != '?') {
             int v = atoi(p);
             if (v >= -AO_TRIM_MAX_MV && v <= AO_TRIM_MAX_MV) {
                 trim_mv[i] = (int16_t) v;
+            }
+        }
+        for (const char * c = p; *c && *c != ','; c++) {
+            if (*c == 'd') {
+                trim_failed[i] |= TRIM_FAILED_DOWN;
+            } else if (*c == 'u') {
+                trim_failed[i] |= TRIM_FAILED_UP;
             }
         }
         p = strchr(p, ',');
@@ -458,12 +473,18 @@ static void load_trims(void)
 
 static void save_trims(int n)
 {
-    char buf[AO_MAX_STEPS * 5 + 1];
+    char buf[AO_MAX_STEPS * 7 + 1];
     size_t len = 0;
     buf[0] = '\0';
     for (int i = 0; i < n && i < AO_MAX_STEPS; i++) {
-        int w = trim_mv[i] == AO_TRIM_UNKNOWN ? snprintf(buf + len, sizeof(buf) - len, "%s?", i ? "," : "")
-                                              : snprintf(buf + len, sizeof(buf) - len, "%s%d", i ? "," : "", trim_mv[i]);
+        char value[8];
+        if (trim_mv[i] == AO_TRIM_UNKNOWN) {
+            strcpy(value, "?");
+        } else {
+            snprintf(value, sizeof(value), "%d", trim_mv[i]);
+        }
+        int w = snprintf(buf + len, sizeof(buf) - len, "%s%s%s%s", i ? "," : "", value,
+                         (trim_failed[i] & TRIM_FAILED_DOWN) ? "d" : "", (trim_failed[i] & TRIM_FAILED_UP) ? "u" : "");
         if (w < 0 || (size_t) w >= sizeof(buf) - len) {
             break;
         }
@@ -508,7 +529,23 @@ static void learn_trim(const TuneStep * steps, int n, int idx, uint16_t mv)
         return;
     }
     trim_mv[idx] = (int16_t) trim;
+    trim_failed[idx] = 0; // a failed probe from the old offset says nothing about the new one
     save_trims(n);
+}
+
+// A voltage probe failed: hold that direction on this step for 12 h, also across restarts.
+static void trim_probe_failed(int n, int idx, bool down, int64_t now)
+{
+    if (idx < 0 || idx >= n || idx >= AO_MAX_STEPS) {
+        return;
+    }
+    int64_t * blocked = down ? ao.trim_down_blocked_until_us : ao.trim_up_blocked_until_us;
+    blocked[idx] = now + AO_BLOCK_TRIM_US;
+    uint8_t flag = down ? TRIM_FAILED_DOWN : TRIM_FAILED_UP;
+    if (!(trim_failed[idx] & flag)) {
+        trim_failed[idx] |= flag;
+        save_trims(n);
+    }
 }
 
 static void ao_set(uint16_t mhz, uint16_t mv)
@@ -640,6 +677,24 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
             nvs_config_set_u16(NVS_CONFIG_AUTO_OPTIMIZE_TRIP, 0);
             ESP_LOGW(TAG, "autotune: regulator shut down at %u MHz before the restart, not trying it for 24 h", tripped);
         }
+        // voltage probes that failed before the restart wait their 12 h again
+        if (!trims_loaded) {
+            load_trims();
+        }
+        int held = 0;
+        for (int i = 0; i < n && i < AO_MAX_STEPS; i++) {
+            if (trim_failed[i] & TRIM_FAILED_DOWN) {
+                ao.trim_down_blocked_until_us[i] = now + AO_BLOCK_TRIM_US;
+                held++;
+            }
+            if (trim_failed[i] & TRIM_FAILED_UP) {
+                ao.trim_up_blocked_until_us[i] = now + AO_BLOCK_TRIM_US;
+                held++;
+            }
+        }
+        if (held) {
+            ESP_LOGI(TAG, "autotune: %d failed voltage probe(s) stored, not repeating them for 12 h", held);
+        }
         ESP_LOGI(TAG, "autotune: on at %u MHz / %u mV", mhz, mv);
         ao_restart_window(now, true);
         return;
@@ -746,10 +801,7 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
                          "power max %.1f W, supply %.2f of %.0f A, vr max %.0f C",
                          mhz, mv, dmv, mean, ao.baseline, err, ao.power_max, ao.supply_a_max, psu_a, ao.vr_max);
             } else {
-                if (ao.probe_idx >= 0 && ao.probe_idx < AO_MAX_STEPS) {
-                    int64_t * blocked = down ? ao.trim_down_blocked_until_us : ao.trim_up_blocked_until_us;
-                    blocked[ao.probe_idx] = now + AO_BLOCK_TRIM_US;
-                }
+                trim_probe_failed(n, ao.probe_idx, down, now);
                 ESP_LOGI(TAG,
                          "autotune: back to %u MHz / %u mV: %u mV gave %.0f GH/s effective (before %.0f), errors %.2f %% "
                          "- not trying %s voltage on this step for 12 h",

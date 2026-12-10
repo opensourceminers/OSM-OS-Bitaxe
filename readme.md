@@ -18,9 +18,11 @@ Werks-Images, die CI prüft vor jedem Build mit `--check`, dass die Images dazu 
 - Bitaxe Gamma 601: 625 MHz / 1200 mV (Original 525 MHz / 1150 mV)
 - Bitaxe Gamma 601 Copper Pro (Gamma 601 mit Copper-Pro-Kühler, eigenes Werks-Image `factory-copperzilla`):
   800 MHz / 1250 mV, Lüfter-Zieltemperatur 60 °C
+- Bitaxe Gamma Hex 1300: 830 MHz / 1250 mV (Original 690 MHz / 1200 mV): 10 TH/s bei 190 W (gemessen 10,08 TH/s effektiv)
 - Bitaxe Supra Hex 702: 550 MHz / 1250 mV (Original 490 MHz / 1166 mV)
 - Werks-Selftest mit eigenem Takt und eigener Spannung je Board (`selftest_freq`, `selftest_volt`): Gamma 601 und
-  Gamma 601 Copper Pro mit 525 MHz / 1200 mV, Supra Hex 702 mit 550 MHz / 1250 mV. Mit den Chip-Standardwerten
+  Gamma 601 Copper Pro mit 525 MHz / 1200 mV, Gamma Hex 1300 mit 690 MHz / 1200 mV (Leistungsgrenze 171 W),
+  Supra Hex 702 mit 550 MHz / 1250 mV. Mit den Chip-Standardwerten
   machten kalte Chips zu viele Rechenfehler bzw. wurden nicht alle ASICs erkannt. Das Aufwärmen dauert höchstens
   3 Minuten, die Lüfterprüfung läuft bei vollem Lüfter.
 - Alle übrigen Boards: Takt und Spannung wie im Original
@@ -49,12 +51,13 @@ Ein Update über die Update-Seite ändert diese Einstellungen nicht, sie gelten 
 - **Zertifikate:** eingebautes CA-Bündel erneuert (Stand 20.10.2026), Zertifikate der kompromittierten
   Zertifizierungsstelle eMudhra werden nicht mehr akzeptiert (Pool-Verbindungen mit TLS).
 
-## Autotune und Wächter (Bitaxe Gamma 600–603 und Gamma 601 Copper Pro)
+## Autotune und Wächter (Bitaxe Gamma 600–603, Gamma 601 Copper Pro und Gamma Hex 1300)
 
 Modul [`main/osm_tuner.c`](main/osm_tuner.c). Die Stufen sind an eigenen Geräten gemessen.
 
 - **Autotune** (Einstellungen → „Autotune“, ab Werk aus): Hat das Gerät 20 Minuten lang Reserve, probiert die
-  Firmware 13 Minuten lang die nächsthöhere Stufe (525 MHz / 1150 mV bis 850 MHz / 1300 mV). Sie behält die Stufe
+  Firmware 13 Minuten lang die nächsthöhere Stufe (Gamma 525 MHz / 1150 mV bis 850 MHz / 1300 mV, Gamma Hex
+  600 MHz / 1200 mV bis 860 MHz / 1280 mV). Sie behält die Stufe
   nur, wenn die effektive Hashrate steigt und die Grenzen eingehalten werden: Chip höchstens 67 °C,
   Spannungsregler höchstens 90 °C, dazu Strom, Eingangsspannung und Netzteil. Gescheiterte Stufen werden 6, 12, 24
   und dann 48 Stunden ausgelassen.
@@ -62,11 +65,12 @@ Modul [`main/osm_tuner.c`](main/osm_tuner.c). Die Stufen sind an eigenen Geräte
   weniger, bei über 1,5 % 25 mV mehr, höchstens ±50 mV je Stufe. Behalten wird nur, was die effektive Hashrate
   hält bzw. steigert. Die gelernten Werte bleiben gespeichert, eine gescheiterte Probe wird 12 Stunden lang nicht
   wiederholt, auch nicht nach einem Neustart.
-- **Netzteil** („Power Supply“, ab Werk 5 V / 6 A): Autotune bleibt innerhalb der Nennleistung des Netzteils.
-  Der Eingangsstrom wird aus der Dashboard-Leistung geschätzt, weil der Spannungsregler ihn nicht misst.
+- **Netzteil** („Power Supply“, ab Werk 5 V / 6 A, beim Gamma Hex 12 V / 29 A für das Mean Well LRS-350-12):
+  Autotune bleibt innerhalb der Nennleistung des Netzteils und der Leistungsgrenze des Boards (Gamma Hex 210 W,
+  Original 180 W). Der Eingangsstrom wird aus der Dashboard-Leistung geschätzt, weil der Spannungsregler ihn nicht misst.
 - **Temperaturwächter:** Chip 10 Sekunden über 72 °C oder Spannungsregler über 100 °C → eine Stufe zurück,
   gespeichert. Das Original stoppt erst bei 75 °C bzw. 105 °C das Mining.
-- **Stromwächter:** Kernstrom 6 Sekunden über 28 A → eine Stufe zurück. Schaltet der Spannungsregler trotzdem ab,
+- **Stromwächter:** Kernstrom 6 Sekunden über der Abschaltgrenze des Reglers minus 2 A (Gamma 28 A) → eine Stufe zurück. Schaltet der Spannungsregler trotzdem ab,
   startet die Firmware eine Stufe tiefer neu, statt stehen zu bleiben.
 - **Lüfter:** Die Automatik regelt auch nach dem Spannungsregler und hält ihn bei der Zieltemperatur plus 20 °C.
   Mit großem Kühler blieb der Chip kalt, der Lüfter lief auf Minimum und der Regler wurde über 90 °C heiß.
@@ -88,7 +92,7 @@ Die Wächter arbeiten auch mit ausgeschaltetem Autotune.
 
 ## Versionen und Build
 
-- Versionen: `v<AxeOS-Version>.<Zähler>-osm`, z. B. `v2.15.4.7-osm`. Jedes Release enthält `esp-miner.bin` für
+- Versionen: `v<AxeOS-Version>.<Zähler>-osm`, z. B. `v2.15.4.8-osm`. Jedes Release enthält `esp-miner.bin` für
   Updates übers Netz und ein Werks-Image `esp-miner-factory-<board>-<version>.bin` je Board.
 - Die Release-Workflows bauen die Werks-Images beim Veröffentlichen eines Releases.
 

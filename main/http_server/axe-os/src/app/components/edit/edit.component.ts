@@ -47,6 +47,8 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
   public autoOptimizeSupported: boolean = false;
   public autoOptimizeStatus: string = '';
   public powerSupplyOptions: SelectOption[] = [];
+  public nominalVoltage: number = 5;
+  public maxPower: number = 0;
 
   @Input() uri = '';
 
@@ -169,7 +171,12 @@ export class EditComponent implements OnInit, OnDestroy, OnChanges {
       this.autoOptimizeSupported = info.autoOptimizeSupported === 1;
       this.autoOptimizeStatus = info.autoOptimizeStatus || '';
       const volts = info.nominalVoltage || 5;
-      this.powerSupplyOptions = [6, 8, 10].map(a => ({ name: `${volts} V / ${a} A (${volts * a} W)`, value: a }));
+      this.nominalVoltage = volts;
+      this.maxPower = info.maxPower || 0;
+      // 5 V boards (Gamma): the usual 6 A supply and larger ones; 12 V boards (Gamma Hex):
+      // up to the 29 A of the supplied Mean Well LRS-350-12
+      const amps = volts > 6 ? [10, 15, 20, 29] : [6, 8, 10];
+      this.powerSupplyOptions = amps.map(a => ({ name: `${volts} V / ${a} A (${volts * a} W)`, value: a }));
       if (info.powerSupplyAmps !== undefined && !this.powerSupplyOptions.some(o => o.value === info.powerSupplyAmps)) {
         this.powerSupplyOptions.push({
           name: info.powerSupplyAmps ? `${volts} V / ${info.powerSupplyAmps} A (${volts * info.powerSupplyAmps} W)` : 'No limit',

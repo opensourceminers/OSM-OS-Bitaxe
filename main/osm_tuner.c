@@ -37,6 +37,9 @@
 // 0.4 A headroom, a new step must stay within the rating, and a kept step that later
 // draws 3 % more is left again. On a 6 A supply a Gamma with Copper Pro cooler stops at
 // about 800/1250; 850/1300 draws about 6.5 A (09.12.2026).
+//
+// Boards: Bitaxe Gamma 600-603 (incl. Gamma 601 Copper Pro) and, since 10.12.2026, Bitaxe Gamma
+// Hex 1300 (12 V, power supply default 29 A; family max_power raised to 210 W in device_config.h).
 
 #include <math.h>
 #include <stdarg.h>
@@ -128,6 +131,15 @@ static const TuneStep GAMMA_STEPS[] = {
     {525, 1150}, {600, 1200}, {625, 1200}, {690, 1200}, {725, 1250}, {750, 1250}, {800, 1250}, {850, 1300},
 };
 
+// Bitaxe Gamma Hex 1300 (6x BM1370), measured 10.12.2026 (messungen/2026-12-10-bitaxe-gamma-hex),
+// stock cooler, fan holding the chip at 60 C, Mean Well LRS-350-12. Effective hashrate / dashboard power:
+// 600/1200 7.32 TH/s 142 W, 690/1200 8.32 TH/s 156 W, 725/1250 8.88 TH/s 173 W, 750/1250 9.17 TH/s
+// 177 W, 800/1250 9.69 TH/s 185 W, 830/1250 10.08 TH/s 190 W, 860/1280 10.52 TH/s 202 W (fan 93 %).
+// 1150 mV gives 5.5 % errors at 690 MHz, 1250 mV 0.2-0.3 %; 860/1230 1.7 %, 860/1300 brings nothing.
+static const TuneStep GAMMA_HEX_STEPS[] = {
+    {600, 1200}, {625, 1200}, {690, 1200}, {725, 1250}, {750, 1250}, {800, 1250}, {830, 1250}, {860, 1280},
+};
+
 typedef enum {
     PROBE_STEP = 0, // next frequency step
     PROBE_TRIM_DOWN, // same step, 25 mV less
@@ -197,21 +209,41 @@ static int64_t pending_until_us;
 
 static const TuneStep * board_steps(GlobalState * g, int * n)
 {
-    if (g->DEVICE_CONFIG.family.id == GAMMA && g->DEVICE_CONFIG.TPS546) {
-        *n = (int) (sizeof(GAMMA_STEPS) / sizeof(GAMMA_STEPS[0]));
-        if (*n > AO_MAX_STEPS) {
-            *n = AO_MAX_STEPS;
-        }
-        return GAMMA_STEPS;
-    }
+    const TuneStep * steps = NULL;
     *n = 0;
-    return NULL;
+    if (g->DEVICE_CONFIG.TPS546 && g->DEVICE_CONFIG.family.id == GAMMA) {
+        steps = GAMMA_STEPS;
+        *n = (int) (sizeof(GAMMA_STEPS) / sizeof(GAMMA_STEPS[0]));
+    } else if (g->DEVICE_CONFIG.TPS546 && g->DEVICE_CONFIG.family.id == GAMMA_HEX) {
+        steps = GAMMA_HEX_STEPS;
+        *n = (int) (sizeof(GAMMA_HEX_STEPS) / sizeof(GAMMA_HEX_STEPS[0]));
+    }
+    if (*n > AO_MAX_STEPS) {
+        *n = AO_MAX_STEPS;
+    }
+    return steps;
 }
 
 bool OSM_TUNER_supported(GlobalState * GLOBAL_STATE)
 {
     int n;
     return board_steps(GLOBAL_STATE, &n) != NULL && n > 0;
+}
+
+// Power supply rating in A at the board's nominal voltage, 0 = no limit. Without a stored
+// value: 6 A on 5 V boards (the usual 5 V 6 A supply of a Gamma), 29 A on 12 V boards (the
+// Mean Well LRS-350-12 supplied with the Gamma Hex). The board's own rating (family
+// max_power, Gamma Hex 210 W) applies in addition.
+#define PSU_DEFAULT_12V_A 29
+uint16_t OSM_TUNER_psu_amps(GlobalState * GLOBAL_STATE)
+{
+    if (nvs_config_has_key(NVS_CONFIG_PSU_AMPS)) {
+        return nvs_config_get_u16(NVS_CONFIG_PSU_AMPS);
+    }
+    if (GLOBAL_STATE->DEVICE_CONFIG.family.nominal_voltage > 6.0f) {
+        return PSU_DEFAULT_12V_A;
+    }
+    return nvs_config_get_u16(NVS_CONFIG_PSU_AMPS);
 }
 
 static void set_status(const char * fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -757,7 +789,7 @@ static void auto_optimize(GlobalState * g, bool mining_stopped, int64_t now)
     float guard_a = current_guard_a(g);
     float nominal_v = g->DEVICE_CONFIG.family.nominal_voltage;
     float max_power = g->DEVICE_CONFIG.family.max_power;
-    float psu_a = nvs_config_get_u16(NVS_CONFIG_PSU_AMPS); // power supply rating, 0 = no limit
+    float psu_a = OSM_TUNER_psu_amps(g); // power supply rating, 0 = no limit
     bool filled = ao.samples > 0 && (float) ao.hash_samples >= AO_MIN_FILL * (float) ao.samples;
     unsigned minutes = (unsigned) ((now - ao.phase_start_us) / SEC(60));
 

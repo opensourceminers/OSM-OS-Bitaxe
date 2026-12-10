@@ -238,7 +238,7 @@ static void system_api_add_config(cJSON *root, GlobalState *g) {
     char ao_status[64];
     OSM_TUNER_get_status(ao_status, sizeof(ao_status));
     cJSON_AddStringToObject(root, "autoOptimizeStatus", ao_status);
-    cJSON_AddNumberToObject(root, "powerSupplyAmps", nvs_config_get_u16(NVS_CONFIG_PSU_AMPS));
+    cJSON_AddNumberToObject(root, "powerSupplyAmps", OSM_TUNER_psu_amps(g));
     char *disp_name = nvs_config_get_string(NVS_CONFIG_DISPLAY);
     cJSON_AddStringToObject(root, "display", disp_name ? disp_name : "");
     free(disp_name);

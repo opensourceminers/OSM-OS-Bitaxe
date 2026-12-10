@@ -19,6 +19,10 @@ bool OSM_TUNER_supported(GlobalState * GLOBAL_STATE);
 // temperature minus 20 C (keeps the regulator at the fan target + 20 C).
 float OSM_TUNER_fan_input(GlobalState * GLOBAL_STATE, float chip_temp);
 
+// Power supply rating in A (setting "psu_amps"; default 6 A on 5 V boards, 29 A on
+// 12 V boards), 0 = no limit.
+uint16_t OSM_TUNER_psu_amps(GlobalState * GLOBAL_STATE);
+
 // Number of guard step downs and regulator restarts since boot (for the burn-in test).
 uint32_t OSM_TUNER_guard_events(void);
 

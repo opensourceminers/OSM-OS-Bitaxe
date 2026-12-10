@@ -19,8 +19,8 @@ fbstratumuser,data,string,bc1q2k6v6twun90y6fvqcw5jylu94x8y897wl9z2j8.bitaxe_de
 fbstratumpass,data,string,x
 fbstratumdiff,data,u16,1000
 fbstratumxnsum,data,u16,0
-asicfrequency,data,u16,690
-asicvoltage,data,u16,1200
+asicfrequency,data,u16,830
+asicvoltage,data,u16,1250
 asicmodel,data,string,BM1370
 devicemodel,data,string,GammaHex
 boardversion,data,string,1300
@@ -29,3 +29,6 @@ autofanspeed,data,u16,1
 fanspeed,data,u16,100
 selftest,data,u16,1
 overheat_mode,data,u16,0
+selftest_freq,data,u16,690
+selftest_volt,data,u16,1200
+power_cons_tgt,data,u16,150

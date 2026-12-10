@@ -70,8 +70,10 @@
                 [options]="powerSupplyOptions">
               </app-dropdown>
               <small class="block mt-1 text-secondary">
-                Autotune stays within this rating (estimated from the power shown on the dashboard).
-                With the usual 6 A supply a Gamma with a large cooler stops at about 800 MHz.
+                Autotune stays within this rating (estimated from the power shown on the dashboard)@if (maxPower > 0) { and below the board's limit of {{ maxPower }} W}.
+                @if (nominalVoltage <= 6) {
+                  With the usual 6 A supply a Gamma with a large cooler stops at about 800 MHz.
+                }
               </small>
             </div>
           </div>

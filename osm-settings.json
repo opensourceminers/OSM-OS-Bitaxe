@@ -82,6 +82,25 @@
         "core_voltage": 1200,
         "power_target": 21
       }
+    },
+    "1300": {
+      "_name": "Bitaxe Gamma Hex 1300 (6x BM1370, 12 V)",
+      "_comment": [
+        "830/1250 seit 10.12.2026 (Betreiber): 10,1 TH/s effektiv, 190 W (Anzeige), 0,3 % Fehler, Luefter 63 % bei 60 C Chip.",
+        "Original 690/1200: 8,3 TH/s, 156 W. 860/1280 (Autotune-Hoechststufe) 10,5 TH/s bei 202 W, Luefter 93 %.",
+        "Messung messungen/2026-12-10-bitaxe-gamma-hex, Netzteil Mean Well LRS-350-12."
+      ],
+      "frequency": 830,
+      "core_voltage": 1250,
+      "self_test": {
+        "_comment": [
+          "Werks-Selftest mit dem Chip-Standard 690/1200 (bei 830/1250 und 10 % Luefter wuerde der Chip zu heiss).",
+          "690/1200 zieht 149-156 W; power_target 150 -> Grenze 171 W (Upstream 140 + 21 W = 161 W war zu knapp)."
+        ],
+        "frequency": 690,
+        "core_voltage": 1200,
+        "power_target": 150
+      }
     }
   }
 }

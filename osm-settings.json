@@ -38,7 +38,18 @@
     "601": {
       "_name": "Bitaxe Gamma 601",
       "frequency": 625,
-      "core_voltage": 1200
+      "core_voltage": 1200,
+      "self_test": {
+        "_comment": [
+          "Werks-Selftest mit 525 MHz / 1200 mV statt der Chip-Standardwerte 525/1150: bei 1150 mV machten",
+          "kalte Chips bis zu 19 % Rechenfehler (Messung 09.12.), mit Copper-Pro-Kuehler HASHRATE:FAIL (10.12.).",
+          "Bei 1200 mV 0-2 % Fehler, 17,8-20,8 W (Messung 10.12., messungen/2026-12-10-bitaxe-gamma-neu).",
+          "power_target 21 -> Grenze 24 W (Upstream 19 + 3 W war fuer 1200 mV zu knapp)."
+        ],
+        "frequency": 525,
+        "core_voltage": 1200,
+        "power_target": 21
+      }
     },
     "702": {
       "_name": "Bitaxe Supra Hex 702",
@@ -59,7 +70,18 @@
       "_comment": "800/1250 seit 10.12.2026 (Betreiber; 09.12. kurz 750/1250): mit Copper-Pro-Kuehler rund 1,6 TH/s effektiv bei rund 28 W, am 5-V-6-A-Netzteil knapp (messungen/2026-12-09-bitaxe-gamma-copperpro)",
       "frequency": 800,
       "core_voltage": 1250,
-      "temp_target": 60
+      "temp_target": 60,
+      "self_test": {
+        "_comment": [
+          "Werks-Selftest mit 525 MHz / 1200 mV statt der Chip-Standardwerte 525/1150: bei 1150 mV machten",
+          "kalte Chips bis zu 19 % Rechenfehler (Messung 09.12.), mit Copper-Pro-Kuehler HASHRATE:FAIL (10.12.).",
+          "Bei 1200 mV 0-2 % Fehler, 17,8-20,8 W (Messung 10.12., messungen/2026-12-10-bitaxe-gamma-neu).",
+          "power_target 21 -> Grenze 24 W (Upstream 19 + 3 W war fuer 1200 mV zu knapp)."
+        ],
+        "frequency": 525,
+        "core_voltage": 1200,
+        "power_target": 21
+      }
     }
   }
 }

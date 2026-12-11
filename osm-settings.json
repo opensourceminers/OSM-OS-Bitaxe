@@ -59,11 +59,11 @@
         "_comment": [
           "Werks-Selftest mit 550/1250 statt der Chip-Standardwerte 490/1166 - bei denen",
           "meldet der 702 'ASIC 2,3,4,5 not found'. power_target = Messwert (Vout*Iout",
-          "+ 25 W, wie im Dashboard): 116,0-116,5 W eingeschwungen bei 550/1250, Chip 58 C",
-          "(11.12.2026, ein Geraet; vorher geschaetzt 105 W -> Selftest scheiterte). Grenze = power_target + 10 W",
+          "+ 25 W, wie im Dashboard): Selftest misst 118,2 W (Chip 60 C), Betrieb 116 W bei",
+          "550/1250 (11.12.2026, ein Geraet; vorher geschaetzt 105 W -> POWER:FAIL). Grenze = power_target + 10 W",
           "(power_consumption_margin in main/device_config.h)."
         ],
-        "power_target": 116
+        "power_target": 118
       }
     },
     "copperzilla": {

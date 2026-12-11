@@ -719,7 +719,12 @@ void self_test_task(void * pvParameters)
             }
             
             float min_domain_hashrate = expected_domain_hashrate * (1.0f - SELF_TEST_DOMAIN_HASHRATE_TOLERANCE);
-            float max_domain_hashrate = expected_domain_hashrate * (1.0f + SELF_TEST_DOMAIN_HASHRATE_TOLERANCE);
+            // OSM: upper bound from the nominal hashrate (100 %), not from the test target (80 % on the
+            // BM1368): expected x 1.33 was only 6 % above nominal, and the normal spread of a domain
+            // over 30 s (up to 9 % on a Supra Hex 702, 11.12.2026) failed the self-test at random.
+            float test_target = GLOBAL_STATE->DEVICE_CONFIG.family.asic.hashrate_test_percentage_target;
+            float nominal_domain_hashrate = test_target > 0.0f ? expected_domain_hashrate / test_target : expected_domain_hashrate;
+            float max_domain_hashrate = nominal_domain_hashrate * (1.0f + SELF_TEST_DOMAIN_HASHRATE_TOLERANCE);
             if (sample_count == 0 && rejected_sample_count > 0) {
                 domain_status = SELF_TEST_DOMAIN_UNRELIABLE;
                 ESP_LOGW(TAG,

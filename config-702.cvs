@@ -31,4 +31,4 @@ selftest,data,u16,1
 overheat_mode,data,u16,0
 selftest_freq,data,u16,550
 selftest_volt,data,u16,1250
-power_cons_tgt,data,u16,116
+power_cons_tgt,data,u16,118

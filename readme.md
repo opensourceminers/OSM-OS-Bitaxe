@@ -22,9 +22,10 @@ Werks-Images, die CI prüft vor jedem Build mit `--check`, dass die Images dazu 
 - Bitaxe Supra Hex 702: 550 MHz / 1250 mV (Original 490 MHz / 1166 mV)
 - Werks-Selftest mit eigenem Takt und eigener Spannung je Board (`selftest_freq`, `selftest_volt`): Gamma 601 und
   Gamma 601 Copper Pro mit 525 MHz / 1200 mV, Gamma Hex 1300 mit 690 MHz / 1200 mV (Leistungsgrenze 171 W),
-  Supra Hex 702 mit 550 MHz / 1250 mV. Mit den Chip-Standardwerten
+  Supra Hex 702 mit 550 MHz / 1250 mV (Leistungsgrenze 128 W, gemessen 118 W). Mit den Chip-Standardwerten
   machten kalte Chips zu viele Rechenfehler bzw. wurden nicht alle ASICs erkannt. Das Aufwärmen dauert höchstens
-  3 Minuten, die Lüfterprüfung läuft bei vollem Lüfter.
+  3 Minuten, die Lüfterprüfung läuft bei vollem Lüfter und nimmt bei Boards mit zwei Lüftereingängen die höhere
+  Drehzahl. Die Hashrate je Bereich darf bis 33 % über dem Soll liegen (Original: 6 % beim BM1368).
 - Alle übrigen Boards: Takt und Spannung wie im Original
 
 Ein Update über die Update-Seite ändert diese Einstellungen nicht, sie gelten für neu geflashte Geräte.
@@ -40,6 +41,7 @@ Ein Update über die Update-Seite ändert diese Einstellungen nicht, sie gelten 
 - **Lüfterausfall-Erkennung:** Steht der Lüfter und werden Chip oder Spannungsregler heiß (Zieltemperatur plus 10 °C
   bzw. plus 30 °C), stoppt das Mining mit einer Fehlermeldung im Dashboard. Ohne Erwärmung gibt es nur einen
   Hinweis, z. B. bei einem Lüfter ohne Drehzahlsignal. Dreht der Lüfter wieder, läuft das Mining von selbst weiter.
+  Bei zwei Lüftereingängen (Supra Hex) muss mindestens ein Lüfter drehen, ein leerer Eingang zählt nicht.
 - **Testmodus (Menü „Test“):** Burn-in über 10, 30 oder 60 Minuten mit der aktuellen Einstellung, gedacht für
   Händler, Werkstatt und nach einem Kühlerwechsel. Geprüft werden Hashrate, Fehlerrate, Chip- und Reglertemperatur,
   Lüfter, Eingangsspannung, abgelehnte Shares und Eingriffe der Wächter. Das Prüfprotokoll bleibt im Gerät
@@ -92,7 +94,7 @@ Die Wächter arbeiten auch mit ausgeschaltetem Autotune.
 
 ## Versionen und Build
 
-- Versionen: `v<AxeOS-Version>.<Zähler>-osm`, z. B. `v2.15.4.8-osm`. Jedes Release enthält `esp-miner.bin` für
+- Versionen: `v<AxeOS-Version>.<Zähler>-osm`, z. B. `v2.15.4.9-osm`. Jedes Release enthält `esp-miner.bin` für
   Updates übers Netz und ein Werks-Image `esp-miner-factory-<board>-<version>.bin` je Board.
 - Die Release-Workflows bauen die Werks-Images beim Veröffentlichen eines Releases.
 

@@ -43,14 +43,26 @@ static int turning_seconds;
 static int64_t last_tick_us;
 static int64_t stopped_since_us;
 
+// Boards with two fan inputs (EMC2302: Supra Hex) may use only one of them: the Supra Hex 702
+// reports its fan on input 2, input 1 stays at 0 (11.12.2026). At least one fan has to turn, and
+// an input that has reported a speed since boot has to keep turning; an empty input is ignored.
+static bool seen_fan1, seen_fan2;
+
 static bool fans_turning(GlobalState * g, uint16_t min_rpm)
 {
     PowerManagementModule * pm = &g->POWER_MANAGEMENT_MODULE;
-    if (pm->fan_rpm < min_rpm) {
+    if (!g->DEVICE_CONFIG.EMC2302) {
+        return pm->fan_rpm >= min_rpm;
+    }
+    if (pm->fan_rpm >= RECOVER_RPM) seen_fan1 = true;
+    if (pm->fan2_rpm >= RECOVER_RPM) seen_fan2 = true;
+    if (pm->fan_rpm < min_rpm && pm->fan2_rpm < min_rpm) {
         return false;
     }
-    // boards with two fan channels (EMC2302: Hex, Supra Hex)
-    if (g->DEVICE_CONFIG.EMC2302 && pm->fan2_rpm < min_rpm) {
+    if (seen_fan1 && pm->fan_rpm < min_rpm) {
+        return false;
+    }
+    if (seen_fan2 && pm->fan2_rpm < min_rpm) {
         return false;
     }
     return true;
@@ -87,7 +99,7 @@ void OSM_FAN_WATCH_tick(GlobalState * GLOBAL_STATE)
         // the fan controller drives the fan at 100 % (OSM_FAN_WATCH_full_speed)
         if (fans_turning(GLOBAL_STATE, RECOVER_RPM)) {
             if (++turning_seconds >= RECOVER_SECONDS) {
-                ESP_LOGW(TAG, "fan turns again (%u rpm), mining resumes", pm->fan_rpm);
+                ESP_LOGW(TAG, "fan turns again (%u / %u rpm), mining resumes", pm->fan_rpm, pm->fan2_rpm);
                 status = OSM_FAN_OK;
                 zero_seconds = 0;
                 turning_seconds = 0;
@@ -108,7 +120,7 @@ void OSM_FAN_WATCH_tick(GlobalState * GLOBAL_STATE)
 
     if (pm->fan_perc < MIN_DRIVE_PERC || fans_turning(GLOBAL_STATE, 1)) {
         if (status == OSM_FAN_NO_SIGNAL && fans_turning(GLOBAL_STATE, 1)) {
-            ESP_LOGI(TAG, "fan speed signal back (%u rpm)", pm->fan_rpm);
+            ESP_LOGI(TAG, "fan speed signal back (%u / %u rpm)", pm->fan_rpm, pm->fan2_rpm);
             status = OSM_FAN_OK;
         }
         zero_seconds = 0;

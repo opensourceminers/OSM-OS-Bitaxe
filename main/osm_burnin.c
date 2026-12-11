@@ -367,7 +367,8 @@ void OSM_BURNIN_tick(GlobalState * GLOBAL_STATE, bool mining_stopped)
         if (chip > test.chip_max) test.chip_max = chip;
         if (pm->vr_temp > test.vr_max) test.vr_max = pm->vr_temp;
         if (vin > 0.5f && vin < test.vin_min) test.vin_min = vin;
-        if (pm->fan_rpm < test.rpm_min) test.rpm_min = pm->fan_rpm;
+        uint16_t rpm = pm->fan_rpm > pm->fan2_rpm ? pm->fan_rpm : pm->fan2_rpm; // Supra Hex: fan on input 2
+        if (rpm < test.rpm_min) test.rpm_min = rpm;
     }
 
     if (now - test.start_us >= SEC(60LL * test.minutes)) {

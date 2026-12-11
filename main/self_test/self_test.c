@@ -381,7 +381,8 @@ static esp_err_t test_fan_sense(GlobalState * GLOBAL_STATE)
     uint16_t fan_speed = 0;
     for (int waited_ms = 0; waited_ms <= SELF_TEST_FAN_SPINUP_MAX_MS; waited_ms += 500) {
         vTaskDelay(500 / portTICK_PERIOD_MS);
-        fan_speed = Thermal_get_fan_speed(&GLOBAL_STATE->DEVICE_CONFIG);
+        // OSM: both speed inputs, the Supra Hex 702 reports its fan on input 2 (input 1 reads 0)
+        fan_speed = Thermal_get_fan_speed_any(&GLOBAL_STATE->DEVICE_CONFIG);
         if (fan_speed > target_speed) {
             break;
         }

@@ -96,6 +96,13 @@ uint16_t Thermal_get_fan2_speed(DeviceConfig * DEVICE_CONFIG)
     return 0;
 }
 
+uint16_t Thermal_get_fan_speed_any(DeviceConfig * DEVICE_CONFIG)
+{
+    uint16_t fan1 = Thermal_get_fan_speed(DEVICE_CONFIG);
+    uint16_t fan2 = Thermal_get_fan2_speed(DEVICE_CONFIG);
+    return fan1 > fan2 ? fan1 : fan2;
+}
+
 float Thermal_get_chip_temp(GlobalState * GLOBAL_STATE)
 {
     if (!GLOBAL_STATE->ASIC_initalized) {

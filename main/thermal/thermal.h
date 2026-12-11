@@ -11,6 +11,8 @@ esp_err_t Thermal_init(DeviceConfig * DEVICE_CONFIG);
 esp_err_t Thermal_set_fan_percent(DeviceConfig * DEVICE_CONFIG, float percent);
 uint16_t Thermal_get_fan_speed(DeviceConfig * DEVICE_CONFIG);
 uint16_t Thermal_get_fan2_speed(DeviceConfig * DEVICE_CONFIG);
+// OSM: the higher of both speed inputs (EMC2302 boards: the Supra Hex 702 reports its fan on input 2)
+uint16_t Thermal_get_fan_speed_any(DeviceConfig * DEVICE_CONFIG);
 
 float Thermal_get_chip_temp(GlobalState * GLOBAL_STATE);
 float Thermal_get_chip_temp2(GlobalState * GLOBAL_STATE);

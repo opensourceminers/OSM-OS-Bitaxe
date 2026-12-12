@@ -176,6 +176,8 @@ void app_main(void)
     SYSTEM_init_versions(&GLOBAL_STATE);
 
     if (!GLOBAL_STATE.SELF_TEST_MODULE.is_active) {
+        // OSM: telemetry settings for /api/system/info before the reporting task starts
+        OSM_TELEMETRY_load_settings();
         // start the API for AxeOS
         start_rest_server(&GLOBAL_STATE);
     }

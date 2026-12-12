@@ -46,6 +46,7 @@
 #include "log_buffer.h"
 #include "cjson_utils.h"
 #include "utils.h"
+#include "osm_telemetry.h"
 
 static const char * TAG = "http_server";
 static const char * CORS_TAG = "CORS";
@@ -923,6 +924,12 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url)
             ESP_LOGW(TAG, "Invalid display rotation: '%d'", item->valueint);
             result = false;
         }
+        // OSM: telemetry test address must be http(s); empty = pool.bitaxe.de
+        if (key == NVS_CONFIG_TELEMETRY_URL && cJSON_IsString(item) && item->valuestring[0] != '\0' &&
+            strncmp(item->valuestring, "https://", 8) != 0 && strncmp(item->valuestring, "http://", 7) != 0) {
+            ESP_LOGW(TAG, "Invalid telemetryUrl, must start with http:// or https://");
+            result = false;
+        }
     }
 
     // Validate pools array separately
@@ -1014,6 +1021,15 @@ bool check_settings_and_update(const cJSON * const root, char **redirect_url)
                     }
                 }
             }
+        }
+
+        // OSM: telemetry - identity on the first switch-on, then apply the settings
+        cJSON *telemetry_item = cJSON_GetObjectItem(root, "telemetry");
+        if (telemetry_item && (cJSON_IsTrue(telemetry_item) || (cJSON_IsNumber(telemetry_item) && telemetry_item->valueint != 0))) {
+            OSM_TELEMETRY_ensure_secret();
+        }
+        if (telemetry_item || cJSON_GetObjectItem(root, "telemetryIntervalS") || cJSON_GetObjectItem(root, "telemetryUrl")) {
+            OSM_TELEMETRY_load_settings();
         }
     }
 
@@ -1472,6 +1488,32 @@ static esp_err_t POST_osm_burnin(httpd_req_t * req)
 }
 
 /* Simple handler for getting system handler */
+// OSM: identity for the app ("values away from home"); the readKey only here, not in /info
+static esp_err_t GET_system_telemetry(httpd_req_t * req)
+{
+    if (is_network_allowed(req) != ESP_OK) {
+        return httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "Unauthorized");
+    }
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+
+    if (set_cors_headers(req) != ESP_OK) {
+        httpd_resp_send_500(req);
+        return ESP_OK;
+    }
+
+    cJSON * root = OSM_TELEMETRY_get_local_json();
+    if (!root) {
+        httpd_resp_send_500(req);
+        return ESP_OK;
+    }
+    static int prebuffer_len = 160;
+    esp_err_t res = HTTP_send_json(req, root, &prebuffer_len);
+    cJSON_Delete(root);
+    return res;
+}
+
 static esp_err_t GET_system_info(httpd_req_t * req)
 {
     if (is_network_allowed(req) != ESP_OK) {
@@ -1949,7 +1991,7 @@ esp_err_t start_rest_server(GlobalState * global_state)
     config.uri_match_fn = httpd_uri_match_wildcard;
     config.stack_size = 8192;
     config.max_open_sockets = 20;
-    config.max_uri_handlers = 30; // OSM: 25 upstream + burn-in test (2)
+    config.max_uri_handlers = 32; // OSM: 25 upstream + burn-in test (2) + telemetry (1)
     config.close_fn = websocket_close_fn;
     config.lru_purge_enable = true;
     config.keep_alive_enable = true;
@@ -1987,6 +2029,15 @@ esp_err_t start_rest_server(GlobalState * global_state)
         .user_ctx = rest_context
     };
     httpd_register_uri_handler(server, &system_info_get_uri);
+
+    /* OSM: identity for the bitaxe.de app (telemetry) */
+    httpd_uri_t system_telemetry_get_uri = {
+        .uri = "/api/system/telemetry",
+        .method = HTTP_GET,
+        .handler = GET_system_telemetry,
+        .user_ctx = rest_context
+    };
+    httpd_register_uri_handler(server, &system_telemetry_get_uri);
 
     /* URI handler for setting boot partition */
     httpd_uri_t system_boot_post_uri = {

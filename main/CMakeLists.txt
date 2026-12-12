@@ -33,6 +33,7 @@ SRCS
     "osm_share_filter.c"
     "osm_fan_watch.c"
     "osm_burnin.c"
+    "osm_telemetry.c"
     "./http_server/http_server.c"
     "./http_server/websocket.c"
     "./http_server/websocket_log.c"
@@ -103,6 +104,8 @@ PRIV_REQUIRES
     "esp_driver_i2c"
     "esp_driver_uart"
     "tcp_transport"
+    "esp_http_client"
+    "mbedtls"
     "esp_mm"
     "bt"
 

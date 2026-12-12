@@ -21,6 +21,7 @@
 #include "asic.h"
 #include "osm_tuner.h"
 #include "osm_fan_watch.h"
+#include "osm_telemetry.h"
 
 
 static const char *get_reset_reason_str(esp_reset_reason_t reason)
@@ -239,6 +240,8 @@ static void system_api_add_config(cJSON *root, GlobalState *g) {
     OSM_TUNER_get_status(ao_status, sizeof(ao_status));
     cJSON_AddStringToObject(root, "autoOptimizeStatus", ao_status);
     cJSON_AddNumberToObject(root, "powerSupplyAmps", OSM_TUNER_psu_amps(g));
+    // OSM: values to the bitaxe.de app service (no keys here, see GET /api/system/telemetry)
+    OSM_TELEMETRY_add_info(root);
     char *disp_name = nvs_config_get_string(NVS_CONFIG_DISPLAY);
     cJSON_AddStringToObject(root, "display", disp_name ? disp_name : "");
     free(disp_name);

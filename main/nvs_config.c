@@ -141,6 +141,13 @@ static Settings settings[NVS_CONFIG_COUNT] = {
     // OSM burn-in test (osm_burnin.c): last report (JSON) and "a test is running" (to report a restart)
     [NVS_CONFIG_BURNIN_REPORT]                         = {.nvs_key_name = "burnin_report",   .type = TYPE_STR,   .default_value = {.str = ""}},
     [NVS_CONFIG_BURNIN_RUN]                            = {.nvs_key_name = "burnin_run",      .type = TYPE_U16},
+
+    // OSM: values to the bitaxe.de app service (osm_telemetry.c), off by default; the URL only for tests (empty = pool.bitaxe.de)
+    [NVS_CONFIG_TELEMETRY]                             = {.nvs_key_name = "tlm_enable",      .type = TYPE_BOOL,  .default_value = {.b = false},                                         .rest_name = "telemetry",                          .min = 0,  .max = 1},
+    [NVS_CONFIG_TELEMETRY_INTERVAL]                    = {.nvs_key_name = "tlm_interval",    .type = TYPE_U16,   .default_value = {.u16 = 60},                                          .rest_name = "telemetryIntervalS",                 .min = 30, .max = 300},
+    [NVS_CONFIG_TELEMETRY_URL]                         = {.nvs_key_name = "tlm_url",         .type = TYPE_STR,   .default_value = {.str = ""},                                          .rest_name = "telemetryUrl",                       .min = 0,  .max = 159},
+    // 32 random bytes as hex, never shown or settable over the API
+    [NVS_CONFIG_TELEMETRY_SECRET]                      = {.nvs_key_name = "tlm_secret",      .type = TYPE_STR,   .default_value = {.str = ""}},
 };
 
 Settings *nvs_config_get_settings(NvsConfigKey key)

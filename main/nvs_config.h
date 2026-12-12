@@ -94,6 +94,11 @@ typedef enum {
     // OSM burn-in test (osm_burnin.c)
     NVS_CONFIG_BURNIN_REPORT,
     NVS_CONFIG_BURNIN_RUN,
+    // OSM: values to the bitaxe.de app service (osm_telemetry.c)
+    NVS_CONFIG_TELEMETRY,
+    NVS_CONFIG_TELEMETRY_INTERVAL,
+    NVS_CONFIG_TELEMETRY_URL,
+    NVS_CONFIG_TELEMETRY_SECRET,
     NVS_CONFIG_COUNT
 } NvsConfigKey;
 

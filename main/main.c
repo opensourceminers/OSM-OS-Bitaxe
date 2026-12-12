@@ -30,6 +30,7 @@
 #include "log_buffer.h"
 #include "setup_ble.h"
 #include "esp_ota_ops.h"
+#include "osm_telemetry.h"
 
 static GlobalState GLOBAL_STATE;
 
@@ -205,6 +206,12 @@ void app_main(void)
 
     // Connected to WiFi: tear down the setup BLE service to free the radio.
     setup_ble_stop();
+
+    // OSM: values to the bitaxe.de app service (off by default). Started before the
+    // ASIC init so a miner whose chips don't answer still reports (hashrate 0).
+    if (!GLOBAL_STATE.SELF_TEST_MODULE.is_active) {
+        OSM_TELEMETRY_start(&GLOBAL_STATE);
+    }
 
     queue_init(&GLOBAL_STATE.stratum_queue);
 
